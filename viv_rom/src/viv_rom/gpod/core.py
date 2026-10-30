@@ -12,21 +12,55 @@ i.e. the eigenvectors of the pooled covariance ``sum_c w_c D'_c D'_c^T``. The
 order of the columns does not matter.
 
 Time coefficients of a simulation are obtained by projection,
-``a_c(t) = Phi^T D'_c(t)`` (with its *unweighted* data); weights only select
-the basis.
+``a_c(t) = Phi^T D'_c(t)`` (with its *unweighted* data. Weights only select
+the basis).
+
+This module knows nothing about files or configuration: simulations enter
+through the small :class:`PoolableCase` interface, how they are centred and
+weighted through the strategies of :mod:`viv_rom.gpod.pooling`, and the
+decomposition itself through a ``solver`` callable.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Sequence
+from typing import Callable, Protocol, Sequence
 
 import numpy as np
 from scipy.linalg import subspace_angles
 
-from viv_rom.gpod.config import CENTERING_OPTIONS, WEIGHTING_OPTIONS
-from viv_rom.gpod.snapshots import CaseSnapshots
-from viv_rom.pod.energy_injection import work_alignment_weights
+from viv_rom.gpod.pooling import make_centering, make_weighting
 from viv_rom.pod.phase import canonical_signs
+
+
+# =============================================================================
+# What the numerics need to know about a simulation
+# =============================================================================
+class PoolableCase(Protocol):
+    """A simulation as seen by the basis fitting.
+
+    Satisfied by :class:`~viv_rom.gpod.snapshots.CaseSnapshots`; anything
+    else with these members (a test double, an in-memory data set) can be
+    pooled too.
+    """
+    value: int
+
+    @property
+    def n_t(self) -> int:
+        """Number of snapshots."""
+
+    @property
+    def scaled(self) -> np.ndarray:
+        """Normalised, not yet centred snapshot matrix ``(n_points, n_t)``.
+        """
+
+    def work_weights(self) -> np.ndarray:
+        """Weights ``w`` (``n_points``) such that ``w @ mode`` is the work
+        factor of a mode. They orient the modes (see :func:`work_signs`)."""
+
+
+#: ``(fluctuations, weights) -> (modes, sigma)``; see :func:`pooled_svd`.
+PooledSolver = Callable[[Sequence[np.ndarray], Sequence[float]],
+                        tuple[np.ndarray, np.ndarray]]
 
 
 # =============================================================================
@@ -43,24 +77,22 @@ def principal_angles(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return np.sort(subspace_angles(a, b))
 
 
+def modes_for_energy(cum_energy: np.ndarray, threshold: float = 0.99
+                     ) -> int | None:
+    """Smallest number of modes with ``cum_energy >= threshold`` (``None``
+    if the modes never reach it)."""
+    idx = np.searchsorted(cum_energy, threshold - 1e-12)
+    return int(idx + 1) if idx < len(cum_energy) else None
+
+
 def case_weights(fluctuations: Sequence[np.ndarray], scheme: str
                  ) -> np.ndarray:
     """Weight ``w_c`` of each simulation in the pooled covariance.
 
-    See :class:`~viv_rom.gpod.config.GlobalPODConfig` (``weighting``).
+    ``scheme`` is a name registered in :mod:`viv_rom.gpod.pooling`; see
+    :class:`~viv_rom.gpod.config.GlobalPODConfig` (``weighting``).
     """
-    if scheme not in WEIGHTING_OPTIONS:
-        raise ValueError(f"Unknown weighting {scheme!r} "
-                         f"(use one of {WEIGHTING_OPTIONS}).")
-    if scheme == "snapshots":
-        return np.ones(len(fluctuations))
-    if scheme == "time_average":
-        return np.array([1.0 / d.shape[1] for d in fluctuations])
-    energy = np.array([np.sum(d * d) for d in fluctuations])
-    if np.any(energy <= 0):
-        raise ValueError("A simulation has zero fluctuation energy; "
-                         "'unit_energy' weighting is undefined.")
-    return 1.0 / energy
+    return make_weighting(scheme).weights(fluctuations)
 
 
 def pooled_svd(fluctuations: Sequence[np.ndarray], weights: Sequence[float]
@@ -89,7 +121,7 @@ def pooled_svd(fluctuations: Sequence[np.ndarray], weights: Sequence[float]
     return U, np.sqrt(np.clip(S, 0.0, None))
 
 
-def work_signs(cases: Sequence[CaseSnapshots], modes: np.ndarray
+def work_signs(cases: Sequence[PoolableCase], modes: np.ndarray
                ) -> np.ndarray:
     """Sign of each global mode from its alignment with the forced motion.
 
@@ -101,8 +133,7 @@ def work_signs(cases: Sequence[CaseSnapshots], modes: np.ndarray
     """
     w = np.zeros(modes.shape[0])
     for c in cases:
-        wc = work_alignment_weights(c.y, c.config.motion, c.field_info,
-                                    c.scaling.factors)
+        wc = c.work_weights()
         w += wc / np.max(np.abs(wc))
     return canonical_signs(modes, w)
 
@@ -133,15 +164,17 @@ class GlobalBasis:
     cum_energy : ndarray, shape (n_modes,)
         Cumulative energy of the modes (also if the basis was truncated).
     centering : str
-        ``"case"``, ``"global"`` or ``"none"``.
+        Name of the centering strategy (see
+        :mod:`viv_rom.gpod.pooling`).
     weighting : str
-        Case-weighting scheme.
+        Name of the case-weighting strategy.
     weights : ndarray, shape (n_cases,)
         Weights ``w_c`` of the fitted simulations.
     n_snapshots : ndarray of int, shape (n_cases,)
         Snapshots per simulation.
     global_mean : ndarray, shape (n_points,) or None
-        The common mean (for ``centering == "global"``).
+        State the centering strategy fitted on the training simulations
+        (the common mean for ``centering == "global"``).
     """
     values: np.ndarray
     modes: np.ndarray
@@ -165,18 +198,14 @@ class GlobalBasis:
     def modes_for_energy(self, threshold: float = 0.99) -> int | None:
         """Smallest number of modes with ``cum_energy >= threshold``
         (``None`` if the kept modes never reach it)."""
-        idx = np.searchsorted(self.cum_energy, threshold - 1e-12)
-        return int(idx + 1) if idx < self.n_modes else None
+        return modes_for_energy(self.cum_energy, threshold)
 
-    def mean_for(self, case: CaseSnapshots) -> np.ndarray:
+    def mean_for(self, case: PoolableCase) -> np.ndarray:
         """Mean field subtracted from ``case`` (normalised space)."""
-        if self.centering == "case":
-            return case.scaled.mean(axis=1)
-        if self.centering == "global":
-            return self.global_mean
-        return np.zeros(case.n_points)
+        return make_centering(self.centering).mean(case.scaled,
+                                                   self.global_mean)
 
-    def fluctuation(self, case: CaseSnapshots
+    def fluctuation(self, case: PoolableCase
                     ) -> tuple[np.ndarray, np.ndarray]:
         """``(D'_c, mean)`` of a simulation, whether or not it was fitted."""
         mean = self.mean_for(case)
@@ -187,43 +216,39 @@ class GlobalBasis:
         return self.modes.T @ fluctuation
 
 
-def fit_global_basis(cases: Sequence[CaseSnapshots],
+def fit_global_basis(cases: Sequence[PoolableCase],
                      centering: str = "case",
                      weighting: str = "time_average",
-                     n_modes_keep: int | None = None) -> GlobalBasis:
+                     n_modes_keep: int | None = None, *,
+                     solver: PooledSolver = pooled_svd) -> GlobalBasis:
     """Fit the global basis to the time-concatenated simulations.
 
     Parameters
     ----------
-    cases : sequence of CaseSnapshots
+    cases : sequence of PoolableCase
         The training simulations (at least two, compatible layouts).
     centering, weighting : str
-        See :class:`~viv_rom.gpod.config.GlobalPODConfig`.
+        Names of the strategies in :mod:`viv_rom.gpod.pooling`; see
+        :class:`~viv_rom.gpod.config.GlobalPODConfig`.
     n_modes_keep : int, optional
         Keep only the leading modes.
+    solver : callable, optional
+        ``(fluctuations, weights) -> (modes, sigma)``. Default:
+        :func:`pooled_svd`.
     """
-    if centering not in CENTERING_OPTIONS:
-        raise ValueError(f"Unknown centering {centering!r} "
-                         f"(use one of {CENTERING_OPTIONS}).")
+    centerer = make_centering(centering)
+    weigher = make_weighting(weighting)
     cases = list(cases)
     if len(cases) < 2:
         raise ValueError("A global basis needs at least two simulations.")
 
     scaled = [c.scaled for c in cases]
-    global_mean = None
-    if centering == "case":
-        means = [s.mean(axis=1) for s in scaled]
-    elif centering == "global":
-        # equal weight per case, independent of the record lengths
-        global_mean = np.mean([s.mean(axis=1) for s in scaled], axis=0)
-        means = [global_mean] * len(cases)
-    else:
-        means = [np.zeros(s.shape[0]) for s in scaled]
-    fluctuations = [s - m[:, None] for s, m in zip(scaled, means)]
+    shared = centerer.fit(scaled)
+    fluctuations = [s - centerer.mean(s, shared)[:, None] for s in scaled]
     del scaled
 
-    weights = case_weights(fluctuations, weighting)
-    modes, sigma = pooled_svd(fluctuations, weights)
+    weights = weigher.weights(fluctuations)
+    modes, sigma = solver(fluctuations, weights)
     del fluctuations  # Clear up memory
 
     energy_frac = sigma**2 / np.sum(sigma**2)
@@ -240,4 +265,4 @@ def fit_global_basis(cases: Sequence[CaseSnapshots],
         sigma=sigma, energy_frac=energy_frac, cum_energy=cum_energy,
         centering=centering, weighting=weighting, weights=weights,
         n_snapshots=np.array([c.n_t for c in cases], dtype=int),
-        global_mean=global_mean)
+        global_mean=shared)

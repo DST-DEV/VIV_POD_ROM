@@ -5,7 +5,7 @@ not save or close it; see :func:`viv_rom.pipeline.write_figures` for that.
 """
 from __future__ import annotations
 
-from typing import Callable, Iterable, Sequence
+from typing import Callable, Iterable, Protocol, Sequence
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -19,7 +19,28 @@ from viv_rom.pod.power import PowerCheck
 from viv_rom.signal_utils import dominant_frequency
 
 
-def plot_energy_spectrum(pod: PODResult, n_show: int = 20) -> Figure:
+class EnergySpectrum(Protocol):
+    """What the energy plot reads from a decomposition (a ``PODResult``, or
+    any basis with a pooled spectrum, e.g. a global POD basis)."""
+
+    @property
+    def n_modes(self) -> int: ...
+
+    @property
+    def energy_frac(self) -> np.ndarray: ...
+
+    @property
+    def cum_energy(self) -> np.ndarray: ...
+
+
+class ModeShapes(EnergySpectrum, Protocol):
+    """An :class:`EnergySpectrum` that also has the spatial modes."""
+
+    @property
+    def modes(self) -> np.ndarray: ...
+
+
+def plot_energy_spectrum(pod: EnergySpectrum, n_show: int = 20) -> Figure:
     """Energy fraction per mode and cumulative energy of the leading modes."""
     n_show = min(n_show, pod.n_modes)
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11, 4))
@@ -42,7 +63,7 @@ def plot_energy_spectrum(pod: PODResult, n_show: int = 20) -> Figure:
     return fig
 
 
-def plot_spatial_modes(y: np.ndarray, pod: PODResult, field_info: FieldInfo,
+def plot_spatial_modes(y: np.ndarray, pod: ModeShapes, field_info: FieldInfo,
                        motion: ForcedMotion, n_show: int = 4,
                        normalization: Sequence[str] = ()) -> Figure:
     """Leading spatial POD modes with the forced-motion mode shape overlaid.

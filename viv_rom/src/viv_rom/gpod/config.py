@@ -5,11 +5,19 @@ import dataclasses
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from viv_rom.gpod.pooling import available_centerings, available_weightings
 from viv_rom.pod.config import PODConfig
 
-SWEEP_PARAMETERS = ("wind_speed", "pitch", "inclination")
-CENTERING_OPTIONS = ("case", "global", "none")
-WEIGHTING_OPTIONS = ("time_average", "snapshots", "unit_energy")
+#: Parameters that can be swept, with the axis label of each.
+PARAMETER_LABELS = {"wind_speed": "Wind speed [m/s]",
+                    "pitch": "Pitch angle [deg]",
+                    "inclination": "Inclination angle [deg]"}
+SWEEP_PARAMETERS = tuple(PARAMETER_LABELS)
+
+
+def parameter_label(parameter: str) -> str:
+    """Axis label of a sweep parameter (the name itself if unknown)."""
+    return PARAMETER_LABELS.get(parameter, parameter)
 
 
 @dataclass
@@ -32,8 +40,9 @@ class GlobalPODConfig:
     values : sequence of int
         Values of ``parameter`` to pool (the files must exist; see
         ``skip_missing``).
-    centering : {"case", "global", "none"}
-        What is removed before the SVD.
+    centering : str
+        What is removed before the SVD. A name registered with
+        :func:`~viv_rom.gpod.pooling.register_centering`; built in:
 
         ``"case"`` (default): every simulation's own temporal mean. The modes
         describe fluctuations only. The mean field has to be modelled
@@ -42,9 +51,10 @@ class GlobalPODConfig:
         case-to-case differences of the mean stay in the snapshots and
         occupy modes.
         ``"none"``: nothing is removed.
-    weighting : {"time_average", "snapshots", "unit_energy"}
+    weighting : str
         How much each simulation counts in the pooled covariance
-        ``sum_c w_c D_c D_c^T``.
+        ``sum_c w_c D_c D_c^T``. A name registered with
+        :func:`~viv_rom.gpod.pooling.register_weighting`; built in:
 
         ``"time_average"`` (default): ``w_c = 1/n_c``, so every simulation
         contributes its time-averaged covariance regardless of record
@@ -103,12 +113,12 @@ class GlobalPODConfig:
         if self.parameter not in SWEEP_PARAMETERS:
             raise ValueError(f"Unknown sweep parameter {self.parameter!r} "
                              f"(use one of {SWEEP_PARAMETERS}).")
-        if self.centering not in CENTERING_OPTIONS:
+        if self.centering not in available_centerings():
             raise ValueError(f"Unknown centering {self.centering!r} "
-                             f"(use one of {CENTERING_OPTIONS}).")
-        if self.weighting not in WEIGHTING_OPTIONS:
+                             f"(use one of {available_centerings()}).")
+        if self.weighting not in available_weightings():
             raise ValueError(f"Unknown weighting {self.weighting!r} "
-                             f"(use one of {WEIGHTING_OPTIONS}).")
+                             f"(use one of {available_weightings()}).")
         values = []
         for v in self.values:
             if int(v) != v:
@@ -141,8 +151,7 @@ class GlobalPODConfig:
     @property
     def parameter_label(self) -> str:
         """Axis label of the varying parameter."""
-        return {"wind_speed": "Wind speed [m/s]", "pitch": "Pitch angle [deg]",
-                "inclination": "Inclination angle [deg]"}[self.parameter]
+        return parameter_label(self.parameter)
 
     @property
     def case_label(self) -> str:

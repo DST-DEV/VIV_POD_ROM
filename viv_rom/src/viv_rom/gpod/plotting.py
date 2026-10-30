@@ -1,9 +1,10 @@
 """Figures for the global POD.
 
 Every function returns the created :class:`matplotlib.figure.Figure` and does
-not save or close it (see :func:`viv_rom.gpod.pipeline.write_figures`). The
+not save or close it (see :func:`viv_rom.gpod.figures.write_figures`). The
 global modes and spectra reuse the single-case plots of
-:mod:`viv_rom.pod.plotting`.
+:mod:`viv_rom.pod.plotting`. Only drawing happens here: the numbers come from
+the result containers and :mod:`viv_rom.gpod.diagnostics`.
 """
 from __future__ import annotations
 
@@ -13,9 +14,10 @@ from matplotlib import cm, colors
 from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
 
-from viv_rom.gpod.analysis import (GlobalPODResult, LeaveOneOutResult,
-                                   SubspaceAngles)
-from viv_rom.signal_utils import dominant_frequency
+from viv_rom.gpod.config import parameter_label
+from viv_rom.gpod.diagnostics import coefficient_spectrum
+from viv_rom.gpod.results import (GlobalPODResult, LeaveOneOutResult,
+                                  SubspaceAngles)
 
 
 def _value_colors(values: np.ndarray):
@@ -25,11 +27,6 @@ def _value_colors(values: np.ndarray):
     cmap = plt.get_cmap("inferno")
     return [cmap(norm(v)) for v in values], cm.ScalarMappable(norm=norm,
                                                               cmap=cmap)
-
-
-def _label(parameter: str) -> str:
-    return {"wind_speed": "Wind speed [m/s]", "pitch": "Pitch angle [deg]",
-            "inclination": "Inclination angle [deg]"}.get(parameter, parameter)
 
 
 def plot_error_curves(result: GlobalPODResult,
@@ -60,7 +57,7 @@ def plot_error_curves(result: GlobalPODResult,
         ax.set_xticks(r[::max(1, n // 10)])
     axes[0, 0].set_ylabel(r"Relative error $\|D' - D'_r\| / \|D'\|$")
     fig.colorbar(mappable, ax=axes.ravel().tolist(),
-                 label=_label(result.parameter))
+                 label=parameter_label(result.parameter))
     return fig
 
 
@@ -95,7 +92,7 @@ def plot_modes_required(result: GlobalPODResult,
     ax2.set_title("Modes for the energy-injection tolerance", fontsize=10)
 
     for ax in (ax1, ax2):
-        ax.set_xlabel(_label(result.parameter))
+        ax.set_xlabel(parameter_label(result.parameter))
         ax.set_ylabel("Number of modes")
         ax.grid(alpha=.8, zorder=0)
         ax.legend(fontsize=8)
@@ -115,7 +112,7 @@ def plot_mode_share(result: GlobalPODResult, n_show: int = 10) -> Figure:
     ax.set_yticks(range(len(result.values)),
                   [str(v) for v in result.values])
     ax.set_xlabel("Global mode")
-    ax.set_ylabel(_label(result.parameter))
+    ax.set_ylabel(parameter_label(result.parameter))
     ax.set_title("Share of each simulation's fluctuation energy [%]",
                  fontsize=10)
     fig.colorbar(im, ax=ax, label="[%]")
@@ -136,10 +133,10 @@ def plot_subspace_angles(angles: SubspaceAngles, parameter: str) -> Figure:
                  label=f"angle {i + 1}")
         ax2.plot(angles.values, angles.to_global[:, i], "o-", ms=4,
                  label=f"angle {i + 1}")
-    ax1.set_xlabel(f"{_label(parameter)} (midpoint of the pair)")
+    ax1.set_xlabel(f"{parameter_label(parameter)} (midpoint of the pair)")
     ax1.set_title(f"Local {angles.k}-D subspaces of neighbouring "
                   "simulations", fontsize=10)
-    ax2.set_xlabel(_label(parameter))
+    ax2.set_xlabel(parameter_label(parameter))
     ax2.set_title(f"Local {angles.k}-D subspace vs leading {angles.k} "
                   "global modes", fontsize=10)
     for ax in (ax1, ax2):
@@ -172,7 +169,7 @@ def plot_mode_injection(result: GlobalPODResult, n_show: int = 4) -> Figure:
     ax.plot(v, [c.energy.mean_total for c in cases], "x--", color="gray",
             label="mean field")
     ax.axhline(0, color="gray", lw=.8)
-    ax.set_xlabel(_label(result.parameter))
+    ax.set_xlabel(parameter_label(result.parameter))
     ax.set_ylabel("Injected energy over the window [J]")
     ax.set_title("Energy injection by global mode (positive = excites)",
                  fontsize=10)
@@ -205,7 +202,7 @@ def plot_harmonic_response(result: GlobalPODResult) -> Figure:
     ax2.set_ylim(-180, 180)
     ax2.set_yticks(range(-180, 181, 90))
     ax2.axhline(0, color="gray", lw=.8)
-    ax2.set_xlabel(_label(result.parameter))
+    ax2.set_xlabel(parameter_label(result.parameter))
     ax1.set_title("Fundamental of the leading global coefficients",
                   fontsize=10)
     for ax in (ax1, ax2):
@@ -260,8 +257,8 @@ def plot_temporal_spectra(result: GlobalPODResult, n_show: int = 4,
     for c in cases:
         for k in range(n_show):
             a_k = c.pod.time_coeff[k]
-            f_dom, freqs, amp = dominant_frequency(a_k, c.dt)
-            spectra[k].append((freqs, 2.0 * amp / len(a_k), f_dom))
+            freqs, amp, f_dom = coefficient_spectrum(a_k, c.dt)
+            spectra[k].append((freqs, amp, f_dom))
 
     f_dom_max = max(f for k in range(n_show) for _, _, f in spectra[k])
     x_max = max(n_harmonics * f_forcing, 1.2 * f_dom_max, 1e-6)
@@ -306,5 +303,5 @@ def plot_temporal_spectra(result: GlobalPODResult, n_show: int = 4,
         fontsize=7, loc="upper right")
     axes[-1, 0].set_xlabel("Frequency [Hz]")
     fig.colorbar(mappable, ax=axes.ravel().tolist(),
-                 label=_label(result.parameter))
+                 label=parameter_label(result.parameter))
     return fig

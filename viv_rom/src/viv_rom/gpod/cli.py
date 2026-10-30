@@ -11,8 +11,8 @@ import argparse
 
 from viv_rom.cli_common import (export_kwargs, setup_runtime,
                                 wind_speeds_from_args)
-from viv_rom.gpod.config import (CENTERING_OPTIONS, SWEEP_PARAMETERS,
-                                 WEIGHTING_OPTIONS, GlobalPODConfig)
+from viv_rom.gpod.config import SWEEP_PARAMETERS, GlobalPODConfig
+from viv_rom.gpod.pooling import available_centerings, available_weightings
 from viv_rom.pod import cli as pod_cli
 
 
@@ -29,12 +29,12 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
                    help="varying parameter (default: %(default)s)")
     g.add_argument("--values", type=int, nargs="+", metavar="V",
                    help="values of the parameter to pool")
-    g.add_argument("--centering", choices=CENTERING_OPTIONS,
+    g.add_argument("--centering", choices=available_centerings(),
                    default=d.centering,
                    help="mean removed before the SVD: each simulation's own "
                         "('case'), one common mean ('global') or none "
                         "(default: %(default)s)")
-    g.add_argument("--weighting", choices=WEIGHTING_OPTIONS,
+    g.add_argument("--weighting", choices=available_weightings(),
                    default=d.weighting,
                    help="weight of each simulation in the pooled covariance: "
                         "'time_average' (equal per simulation), 'snapshots' "

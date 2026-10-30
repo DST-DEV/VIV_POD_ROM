@@ -153,8 +153,8 @@ The decisions that matter, all options of `GlobalPODConfig` / `viv gpod`:
 | option | choices | notes |
 |---|---|---|
 | `normalization` (of `base`) | as for `viv pod` | applied **per case**, with that case's wind speed. Without it the energy scales like `U^2` and the highest speeds dominate the basis. `work` is the same for all `U`, so all cases share one inner product |
-| `centering` | `case` (default), `global`, `none` | `case`: each simulation's own mean is removed, the modes describe fluctuations and the mean field must be modelled separately. `global`: one common mean (average of the case means), the case-to-case mean differences then occupy modes. `none`: nothing removed |
-| `weighting` | `time_average` (default), `snapshots`, `unit_energy` | weight `w_c` of a case: `1/n_c` (every case contributes its time-averaged covariance), `1` (plain concatenation: longer records dominate), `1/norm(D'_c)^2` (all cases equally energetic). Weights only select the basis |
+| `centering` | `case` (default), `global`, `none`, or your own | `case`: each simulation's own mean is removed, the modes describe fluctuations and the mean field must be modelled separately. `global`: one common mean (average of the case means), the case-to-case mean differences then occupy modes. `none`: nothing removed |
+| `weighting` | `time_average` (default), `snapshots`, `unit_energy`, or your own | weight `w_c` of a case: `1/n_c` (every case contributes its time-averaged covariance), `1` (plain concatenation: longer records dominate), `1/norm(D'_c)^2` (all cases equally energetic). Weights only select the basis |
 | `whole_periods`, `n_periods` | `True`, `None` | crop every case to a whole number of forcing periods (oldest samples dropped), or to exactly the last `n` periods. A partial cycle biases the mean and the energy integral |
 | `n_skip_overrides` | `{value: rows}` | per-value initial transient (a longer one at low wind speed, say) |
 | `n_modes_keep` | `None` | truncate the basis |
@@ -188,6 +188,24 @@ leading coefficients at the forcing frequency versus the parameter) and
 first `n_modes_show` global modes, one subplot per mode and one line per
 simulation, with the forcing frequency, its harmonics and each simulation's
 dominant peak marked).
+
+**Extending the global POD.** The places where variants are expected are
+plug-in points. Adding one does not touch existing code:
+
+* a *centering* or *weighting* is a small class registered under a name
+  (`register_centering` / `register_weighting` in `viv_rom.gpod.pooling`; same
+  pattern as `register_normalizer`). The name is then accepted by
+  `GlobalPODConfig` (and offered by `--centering` / `--weighting` of a command
+  line built after the registration). Results store only the name, so a
+  reloaded result needs the strategy registered again to project new cases;
+* a *figure* is a function `FigureContext -> Figure` registered with
+  `@register_figure("10_name", when=...)` (`viv_rom.gpod.figures`); every
+  registered figure whose `when` holds is written by `write_figures`;
+* the *decomposition* is a `solver(fluctuations, weights) -> (modes, sigma)`
+  passed to `fit_global_basis(..., solver=...)` (default `pooled_svd`);
+* the *data source* is a `loader(PODConfig) -> ForceFieldFile` passed to
+  `analyse`, `leave_one_out`, `run` or `load_snapshots` (default: read the
+  `.1HY` files), so the whole pipeline also runs on in-memory data.
 
 Things to keep in mind when reading the results:
 
@@ -382,7 +400,8 @@ SPOD mode, whereas the real POD of the same data needs several.
       io/       cfd_reader, export               Load .1HY files, save/load results (.npz)
       pod/      config core normalization preprocessing energy_injection phase
                 power plotting pipeline cli
-      gpod/     config snapshots core analysis plotting pipeline cli
+      gpod/     registry pooling config snapshots core results diagnostics
+                analysis report plotting figures pipeline cli
       spectral/ config core forcing_response cycle_energy shedding plotting sweep
                 pipeline cli
       spod/     config weights blocks core locking injection analysis plotting

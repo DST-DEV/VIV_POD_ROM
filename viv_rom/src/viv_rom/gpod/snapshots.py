@@ -5,11 +5,17 @@ matrix, cropped to whole forcing periods, together with the per-point scaling
 of the configured normalisation. Nothing is centred or decomposed here, so
 the same snapshots can be used to fit any number of bases (all simulations,
 leave-one-out subsets, ...).
+
+Where the force fields come from is a parameter: every loading function takes
+a ``loader`` (``PODConfig -> ForceFieldFile``, default
+:func:`viv_rom.loading.load_case`, which reads the ``.1HY`` files).
+:func:`snapshots_from_force_file` does the preparation without any I/O.
 """
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from typing import Callable
 
 import numpy as np
 
@@ -18,9 +24,14 @@ from viv_rom.gpod.config import GlobalPODConfig
 from viv_rom.loading import load_case
 from viv_rom.pod.config import PODConfig
 from viv_rom.pod.core import FieldInfo, build_field_matrix
+from viv_rom.pod.energy_injection import work_alignment_weights
 from viv_rom.pod.normalization import FieldScaling, NormalizationContext
 
 logger = logging.getLogger(__name__)
+
+#: Reads the force field selected by a case config. Raises
+#: ``FileNotFoundError`` if there is none.
+CaseLoader = Callable[[PODConfig], ForceFieldFile]
 
 # A period counts as a whole number of samples if it is within this
 # (relative) distance of an integer.
@@ -84,6 +95,13 @@ class CaseSnapshots:
         """Normalised (not yet centred) snapshot matrix."""
         return self.scaling.apply(self.field)
 
+    def work_weights(self) -> np.ndarray:
+        """Weights ``w`` with ``w @ mode`` = work factor of a normalised-space
+        mode (see :func:`viv_rom.pod.energy_injection.work_alignment_weights`
+        ). Used to orient the global modes."""
+        return work_alignment_weights(self.y, self.config.motion,
+                                      self.field_info, self.scaling.factors)
+
 
 def whole_period_length(n_t: int, dt: float, f_forcing: float,
                         n_periods: int | None = None) -> int:
@@ -127,13 +145,15 @@ def crop_to_last(force_file: ForceFieldFile, n_keep: int) -> ForceFieldFile:
         wind_speed=force_file.wind_speed, data=data)
 
 
-def prepare_case(config: PODConfig, value: int, *, whole_periods: bool = True,
-                 n_periods: int | None = None) -> CaseSnapshots:
-    """Load and prepare the simulation described by ``config``.
+def snapshots_from_force_file(force_file: ForceFieldFile, config: PODConfig,
+                              value: int, *, whole_periods: bool = True,
+                              n_periods: int | None = None) -> CaseSnapshots:
+    """Prepare a loaded force field for pooling (no I/O).
 
-    Raises ``FileNotFoundError`` if the file does not exist.
+    Crops it to whole forcing periods (or to exactly ``n_periods``), builds
+    the snapshot matrix and the per-point scaling of ``config``'s
+    normalisation (with the wind speed of ``force_file``).
     """
-    force_file = load_case(config)
     t = force_file.data.t
     dt = float((t[-1] - t[0]) / (len(t) - 1))   # mean step: robust to the
     n_cropped = 0                               # round-off of the file
@@ -180,9 +200,16 @@ def check_compatible(cases: list[CaseSnapshots]) -> None:
                            c.value, c.dt, ref.value, ref.dt)
 
 
-def load_snapshots(config: GlobalPODConfig
+def load_snapshots(config: GlobalPODConfig, loader: CaseLoader = load_case
                    ) -> tuple[list[CaseSnapshots], list[int]]:
     """Load all simulations of a global POD.
+
+    Parameters
+    ----------
+    config : GlobalPODConfig
+    loader : callable, optional
+        ``PODConfig -> ForceFieldFile`` for one simulation (default: read the
+        ``.1HY`` file). It raises ``FileNotFoundError`` for a missing one.
 
     Returns
     -------
@@ -197,9 +224,11 @@ def load_snapshots(config: GlobalPODConfig
     for value in config.values:
         case_config = config.case_config(value)
         try:
-            case = prepare_case(case_config, value,
-                                whole_periods=config.whole_periods,
-                                n_periods=config.n_periods)
+            case = snapshots_from_force_file(
+                loader(case_config), config=case_config, value=value,
+                whole_periods=config.whole_periods,
+                n_periods=config.n_periods
+                )
         except FileNotFoundError as err:
             if not config.skip_missing:
                 raise
