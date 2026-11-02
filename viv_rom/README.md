@@ -243,6 +243,38 @@ Two further POD diagnostics run in `analyse` (both configurable on
 Results: `result.energy` (`.n_required`, `.modes`, `.mode_totals`,
 `.curves`) and `result.phases` (`.phase_deg`, `.amplitude`, `.explained`).
 
+## Extending the POD
+
+`viv_rom.pod` is layered like `viv_rom.gpod` (each module depends only on the
+ones before it): `snapshots` (a simulation prepared for decomposition) ->
+`results`, `diagnostics` (options and per-simulation analyses) ->
+`analysis` (`analyse_snapshots`: decompose + diagnose, no I/O) ->
+`report`, `plotting` -> `figures` (catalogue) -> `pipeline` (sequencing only).
+Every way to add a variant leaves the existing code untouched:
+
+* a *normalization*, *energy-error aggregator* or *error reference* is
+  registered under a name (`@register_normalizer`, `@register_aggregator`,
+  `@register_reference`); the name is then accepted by `PODConfig` and offered
+  by the command line (`--normalization`, `--energy-metrics`,
+  `--energy-reference`);
+* a *figure* is a function `FigureContext -> Figure` registered with
+  `@register_figure("11_name", when=lambda ctx: ...)` (`viv_rom.pod.figures`);
+  `write_figures` writes every registered figure whose `when` holds;
+* a *section of the text report* is a function in `viv_rom/pod/report.py`
+  from the result to lines of text;
+* the *data source* is a `loader(PODConfig) -> ForceFieldFile` passed to
+  `analyse` or `run` (default: read the `.1HY` files), so the pipeline also
+  runs on in-memory data;
+* the *diagnostics* of `analyse_snapshots` are chosen with
+  `AnalysisOptions(energy=..., phases=..., power=...)` (`None` switches one
+  off) rather than through the whole `PODConfig`.
+
+Shared with `viv_rom.gpod`: the `Registry`, the figure catalogue and the
+summary writer (`viv_rom/registry.py`, `figures.py`, `reporting.py`), the
+`Snapshots` of a simulation (gpod adds the sweep value), the diagnostics
+(`viv_rom.pod.diagnostics`; gpod adds the local reference) and the
+`DecomposedCase` views of a result.
+
 ## Spectral: motion-aligned frame, force at the forcing frequency, cycle energy
 
 * **Frame** (`viv_rom/domain/frames.py`, `--frame {blade,motion}`,
@@ -393,15 +425,18 @@ SPOD mode, whereas the real POD of the same data needs several.
 
     viv_rom/
       config.py  loading.py  signal_utils.py    shared by all methods
+      registry.py figures.py reporting.py        shared plumbing: named registry,
+                                                 figure catalogue, summary writer
       cli.py  cli_common.py                      `viv <method>` umbrella CLI
       domain/   data.py, motion.py, frames.py     data containers, forced motion,
                 blade.py, inflow.py                force frames, windIO blade
                                                  geometry, inflow conventions
       io/       cfd_reader, export               Load .1HY files, save/load results (.npz)
-      pod/      config core normalization preprocessing energy_injection phase
-                power plotting pipeline cli
-      gpod/     registry pooling config snapshots core results diagnostics
-                analysis report plotting figures pipeline cli
+      pod/      core normalization preprocessing energy_injection phase power
+                config snapshots results diagnostics analysis report plotting
+                figures pipeline cli
+      gpod/     pooling config snapshots core results diagnostics analysis
+                report plotting figures pipeline cli
       spectral/ config core forcing_response cycle_energy shedding plotting sweep
                 pipeline cli
       spod/     config weights blocks core locking injection analysis plotting
@@ -411,6 +446,10 @@ SPOD mode, whereas the real POD of the same data needs several.
 
 1. Create `viv_rom/spod/` with `config.py` (`SPODConfig(CaseConfig)`),
    numerics, `pipeline.py` (`analyse`, `write_figures`, `run`) and `cli.py`.
+   Reuse the shared plumbing: a `FigureCatalogue` for the figures
+   (`viv_rom/figures.py`), `save_summary` for the text report
+   (`viv_rom/reporting.py`), a `Registry` for any named strategy
+   (`viv_rom/registry.py`); see `viv_rom/pod/figures.py` for the pattern.
 2. `cli.py` exposes `add_arguments(parser)` and `run_from_args(args)`;
    import the pipeline *inside* `run_from_args`.
 3. Register it in `METHODS` in `viv_rom/cli.py` and add a `viv-spod`

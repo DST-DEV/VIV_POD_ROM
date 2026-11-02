@@ -1,10 +1,10 @@
 """The figures of a global POD run: a catalogue and the code that saves it.
 
 Every figure is a function ``FigureContext -> Figure`` registered under its
-file name (the number gives the order). :func:`save_figures` writes every
-registered figure whose ``when`` condition holds, so adding a figure means
-adding one decorated function. Neither the pipeline nor this module's writer
-changes::
+file name (the number gives the order). The machinery is that of
+:mod:`viv_rom.figures`. :func:`save_figures` writes every registered figure
+whose ``when`` condition holds, so adding a figure means adding one decorated
+function. Neither the pipeline nor this module's writer changes::
 
     @register_figure("10_my_figure",
                      when=lambda ctx: ctx.result.angles is not None)
@@ -15,17 +15,19 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Iterator
+from typing import Iterator
 
-import matplotlib.pyplot as plt
 from matplotlib.figure import Figure
 
 from viv_rom.domain.motion import ForcedMotion
+from viv_rom.figures import FigureCatalogue, FigureSpec
 from viv_rom.gpod import plotting
 from viv_rom.gpod.config import GlobalPODConfig
-from viv_rom.gpod.registry import Registry
 from viv_rom.gpod.results import GlobalPODResult, LeaveOneOutResult
 from viv_rom.pod import plotting as pod_plotting
+
+__all__ = ["FigureContext", "FigureSpec", "available_figures",
+           "make_figures", "register_figure", "save_figures"]
 
 
 @dataclass(frozen=True, eq=False)
@@ -46,45 +48,18 @@ class FigureContext:
                    n_modes_show=base.n_modes_show, f_forcing=base.f_forcing)
 
 
-@dataclass(frozen=True)
-class FigureSpec:
-    """A registered figure: how to draw it and when it applies."""
-    name: str
-    build: Callable[[FigureContext], Figure]
-    when: Callable[[FigureContext], bool]
-
-
-_FIGURES: Registry[FigureSpec] = Registry("figure")
-
-
-def _always(ctx: FigureContext) -> bool:
-    return True
-
-
-def register_figure(name: str, *,
-                    when: Callable[[FigureContext], bool] | None = None):
-    """Decorator registering ``build(ctx) -> Figure`` as figure ``name``.
-
-    ``when(ctx)`` decides whether the figure is made for this run (default:
-    always).
-    """
-    def decorator(build):
-        _FIGURES.add(name, FigureSpec(name, build, when or _always))
-        return build
-    return decorator
+_CATALOGUE: FigureCatalogue[FigureContext] = FigureCatalogue()
+register_figure = _CATALOGUE.register
 
 
 def available_figures() -> tuple[str, ...]:
     """Names of all registered figures, in file order."""
-    return tuple(sorted(_FIGURES.names()))
+    return _CATALOGUE.names()
 
 
 def make_figures(ctx: FigureContext) -> Iterator[tuple[str, Figure]]:
     """Draw the applicable figures one at a time (the caller closes each)."""
-    for name in available_figures():
-        spec = _FIGURES.get(name)
-        if spec.when(ctx):
-            yield name, spec.build(ctx)
+    return _CATALOGUE.make(ctx)
 
 
 def save_figures(ctx: FigureContext, output_dir: Path, dpi: int = 150
@@ -93,16 +68,7 @@ def save_figures(ctx: FigureContext, output_dir: Path, dpi: int = 150
 
     Returns the PNG paths.
     """
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    paths = []
-    for name, fig in make_figures(ctx):
-        path = output_dir / (name + ".png")
-        fig.savefig(path, dpi=dpi)
-        fig.savefig(output_dir / (name + ".svg"))
-        plt.close(fig)
-        paths.append(path)
-    return paths
+    return _CATALOGUE.save(ctx, output_dir, dpi)
 
 
 # =============================================================================

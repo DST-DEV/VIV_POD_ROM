@@ -8,6 +8,8 @@ from viv_rom.cli_common import (add_case_arguments, add_export_arguments,
                                 case_kwargs, export_kwargs,
                                 run_over_wind_speeds, setup_runtime)
 from viv_rom.pod.config import PODConfig
+from viv_rom.pod.energy_injection import (available_aggregators,
+                                          available_references)
 from viv_rom.pod.normalization import available_normalizers
 
 
@@ -42,9 +44,9 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
                              "injection (0.01 = 99%% accuracy)")
     parser.add_argument("--energy-metrics", nargs="+",
                         default=list(default_config.energy_error_metrics),
-                        choices=("mean", "rms", "max"),
+                        choices=available_aggregators(),
                         help="how station errors are combined")
-    parser.add_argument("--energy-reference", choices=("peak", "local"),
+    parser.add_argument("--energy-reference", choices=available_references(),
                         default=default_config.energy_error_reference,
                         help="station errors relative to the peak |E| or "
                              "the local |E_j|")

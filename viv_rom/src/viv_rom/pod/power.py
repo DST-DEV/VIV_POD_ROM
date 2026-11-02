@@ -58,6 +58,39 @@ class PowerCheck:
         default_factory=dict)
 
 
+def read_work_power(work_file: Path | None, dt: float, n_skip: int = 0,
+                    n_last: int | None = None, n_expected: int | None = None
+                    ) -> float | None:
+    """Mean power [W] from a solver ``*.1work`` file (the only file I/O of
+    the power check).
+
+    Parameters
+    ----------
+    work_file : Path or None
+        The file; ``None`` or non-existent gives ``None``.
+    dt : float
+        Sampling interval of the force time series [s].
+    n_skip, n_last : int
+        Rows dropped at the start / kept after that, as for the force file.
+    n_expected : int, optional
+        Rows the trimmed file should have (the length of the force time
+        series); a mismatch is only reported.
+    """
+    if work_file is None or not Path(work_file).exists():
+        logger.info("(*.1work file not found/skipped. No cross-check "
+                    "against solver output)")
+        return None
+    wk = np.loadtxt(work_file, comments="#")
+    if n_skip:
+        wk = wk[n_skip:]
+    if n_last:
+        wk = wk[-n_last:]
+    if n_expected is not None and len(wk) != n_expected:
+        logger.info("Warning: Selected settings for *.1work file result "
+                    "in dimension mismatch compared to force time series")
+    return float(((wk[:, 2] + wk[:, 4]) / dt).mean())
+
+
 def power_correlation_check(y: np.ndarray, t: np.ndarray,
                             Fx: np.ndarray, Fz: np.ndarray,
                             pod: PODResult,
@@ -122,23 +155,9 @@ def power_correlation_check(y: np.ndarray, t: np.ndarray,
     P_total = np.trapezoid(p_sectional, y, axis=0)  # [W]
     mean_power = float(P_total.mean())
 
-    mean_power_work = None
-    if work_file is not None and Path(work_file).exists():
-        wk = np.loadtxt(work_file, comments="#")
-        if n_skip:
-            wk = wk[n_skip:]
-        if n_last:
-            wk = wk[-n_last:]
-
-        dt = t[1] - t[0]
-        if not len(wk) == len(P_total):
-            logger.info("Warning: Selected settings for *.1work file result "
-                        "in dimension mismatch compared to force time series")
-
-        mean_power_work = float(((wk[:, 2] + wk[:, 4]) / dt).mean())
-    else:
-        logger.info("(*.1work file not found/skipped. No cross-check "
-                    "against solver output)")
+    mean_power_work = read_work_power(work_file, dt=t[1] - t[0],
+                                      n_skip=n_skip, n_last=n_last,
+                                      n_expected=len(P_total))
 
     n_corr = min(n_modes, pod.time_coeff.shape[0])
     correlations = np.array([np.corrcoef(P_total, pod.time_coeff[k, :])[0, 1]

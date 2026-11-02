@@ -25,33 +25,51 @@ span (``reference="peak"``, robust where ``E_j`` crosses zero) or the local
 
 Extension points: the *aggregator* (any callable
 ``station_errors -> float``) and the *reference* (any callable
-``E -> array broadcastable to E``) are plain strategies passed in by name or
-as callables; the model of the field only has to satisfy :class:`FieldModel`.
+``E -> array broadcastable to E``) are plain strategies passed in as callables
+or by the name they are registered under (:func:`register_aggregator`,
+:func:`register_reference`); the model of the field only has to satisfy
+:class:`FieldModel`.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Callable, Mapping, Protocol, Sequence
+from typing import Callable, Protocol, Sequence
 
 import numpy as np
 
 from viv_rom.domain.motion import ForcedMotion
 from viv_rom.pod.core import FieldInfo
 from viv_rom.pod.power import sectional_power
+from viv_rom.registry import Registry
 
 StationErrorAggregator = Callable[[np.ndarray], float]
 ErrorReference = Callable[[np.ndarray], np.ndarray]
 
-AGGREGATORS: Mapping[str, StationErrorAggregator] = {
-    "mean": lambda e: float(np.mean(e)),
-    "rms": lambda e: float(np.sqrt(np.mean(np.square(e)))),
-    "max": lambda e: float(np.max(e)),
-}
+#: How the per-station errors are combined into one number.
+AGGREGATORS: Registry[StationErrorAggregator] = Registry("aggregator")
+#: The scale the per-station errors are divided by.
+REFERENCES: Registry[ErrorReference] = Registry("reference")
 
-REFERENCES: Mapping[str, ErrorReference] = {
-    "peak": lambda E: np.max(np.abs(E)),
-    "local": lambda E: np.abs(E),
-}
+register_aggregator = AGGREGATORS.register
+register_reference = REFERENCES.register
+
+
+def available_aggregators() -> tuple[str, ...]:
+    """Names accepted for ``energy_error_metrics``."""
+    return AGGREGATORS.names()
+
+
+def available_references() -> tuple[str, ...]:
+    """Names accepted for ``energy_error_reference``."""
+    return REFERENCES.names()
+
+
+AGGREGATORS.add("mean", lambda e: float(np.mean(e)))
+AGGREGATORS.add("rms", lambda e: float(np.sqrt(np.mean(np.square(e)))))
+AGGREGATORS.add("max", lambda e: float(np.max(e)))
+
+REFERENCES.add("peak", lambda E: np.max(np.abs(E)))
+REFERENCES.add("local", lambda E: np.abs(E))
 
 
 class FieldModel(Protocol):
@@ -121,10 +139,7 @@ def resolve_aggregators(spec: Sequence[str | StationErrorAggregator]
     out = {}
     for item in spec:
         if isinstance(item, str):
-            if item not in AGGREGATORS:
-                raise ValueError(f"Unknown aggregator {item!r} "
-                                 f"(use one of {tuple(AGGREGATORS)}).")
-            out[item] = AGGREGATORS[item]
+            out[item] = AGGREGATORS.get(item)
         else:
             out[getattr(item, "__name__", repr(item))] = item
     if not out:
@@ -133,12 +148,7 @@ def resolve_aggregators(spec: Sequence[str | StationErrorAggregator]
 
 
 def resolve_reference(spec: str | ErrorReference) -> ErrorReference:
-    if callable(spec):
-        return spec
-    if spec not in REFERENCES:
-        raise ValueError(f"Unknown error reference {spec!r} "
-                         f"(use one of {tuple(REFERENCES)}).")
-    return REFERENCES[spec]
+    return spec if callable(spec) else REFERENCES.get(spec)
 
 
 @dataclass(frozen=True, eq=False)

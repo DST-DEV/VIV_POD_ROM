@@ -33,7 +33,7 @@ from typing import Protocol, Sequence, runtime_checkable
 
 import numpy as np
 
-from viv_rom.gpod.registry import Registry
+from viv_rom.registry import Registry
 
 
 # =============================================================================

@@ -68,6 +68,22 @@ class Preprocessing:
         return self.scaling.invert(fluctuation + self.mean[:, None])
 
 
+def preprocess(field: np.ndarray, scaling: FieldScaling
+               ) -> tuple[np.ndarray, Preprocessing]:
+    """Apply a known ``scaling`` to ``field`` and remove the temporal mean.
+
+    Returns
+    -------
+    fluctuation : ndarray, shape (n_points, n_snapshots)
+        Input for :func:`~viv_rom.pod.core.compute_pod`.
+    preprocessing : Preprocessing
+        Record of the scaling and mean for inverting later.
+    """
+    fluctuation, mean = remove_mean(scaling.apply(np.asarray(field,
+                                                             dtype=float)))
+    return fluctuation, Preprocessing(scaling=scaling, mean=mean)
+
+
 class Preprocessor:
     """Fits a :class:`Preprocessing` to a field and applies it.
 
@@ -95,9 +111,7 @@ class Preprocessor:
         """
         scaling = FieldScaling.from_normalizers(self.normalizers, ctx,
                                                 field_info)
-        fluctuation, mean = remove_mean(scaling.apply(np.asarray(field,
-                                                                 dtype=float)))
-        return fluctuation, Preprocessing(scaling=scaling, mean=mean)
+        return preprocess(field, scaling)
 
 
 @dataclass(frozen=True, eq=False)

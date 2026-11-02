@@ -1,7 +1,7 @@
 """Figures for the POD analysis.
 
 Every function returns the created :class:`matplotlib.figure.Figure` and does
-not save or close it; see :func:`viv_rom.pipeline.write_figures` for that.
+not save or close it; see :mod:`viv_rom.pod.figures` for that.
 """
 from __future__ import annotations
 

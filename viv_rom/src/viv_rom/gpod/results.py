@@ -23,7 +23,8 @@ from viv_rom.gpod.core import GlobalBasis
 from viv_rom.pod.core import FieldInfo, PODResult
 from viv_rom.pod.energy_injection import EnergyInjection
 from viv_rom.pod.phase import HarmonicPhases
-from viv_rom.pod.preprocessing import PhysicalReconstructor, Preprocessing
+from viv_rom.pod.preprocessing import Preprocessing
+from viv_rom.pod.results import DecomposedCase
 from viv_rom.pod.config import PODConfig
 
 
@@ -47,7 +48,7 @@ class LocalReference:
 
 
 @dataclass(frozen=True, eq=False)
-class CaseProjection:
+class CaseProjection(DecomposedCase):
     """One simulation seen through a (global) basis.
 
     Attributes
@@ -99,11 +100,6 @@ class CaseProjection:
     local: LocalReference | None = None
 
     @property
-    def reconstruct(self) -> PhysicalReconstructor:
-        """``reconstruct(r)``: rank-``r`` field in physical units (N/m)."""
-        return PhysicalReconstructor(self.pod, self.preprocessing)
-
-    @property
     def relative_error(self) -> np.ndarray:
         """Relative fluctuation error after ``r = 1..n_modes`` modes.
 
@@ -111,14 +107,6 @@ class CaseProjection:
         the orthonormality of the basis).
         """
         return np.sqrt(np.clip(1.0 - self.pod.cum_energy, 0.0, None))
-
-    @property
-    def t(self) -> np.ndarray:
-        return self.force_file.data.t
-
-    @property
-    def y(self) -> np.ndarray:
-        return self.force_file.data.y
 
     def energy_modes_required(self, metric: str | None = None
                               ) -> int | None:

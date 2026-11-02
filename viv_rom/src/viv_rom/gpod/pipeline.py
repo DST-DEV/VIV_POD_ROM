@@ -33,6 +33,7 @@ from viv_rom.gpod.results import GlobalPODResult, LeaveOneOutResult
 from viv_rom.gpod.snapshots import CaseLoader, load_snapshots
 from viv_rom.io.results.export import save_result
 from viv_rom.loading import load_case
+from viv_rom.reporting import save_summary
 
 logger = logging.getLogger(__name__)
 EXPORT_FILENAME = "gpod_results.npz"
@@ -72,10 +73,8 @@ def log_summary(result: GlobalPODResult, config: GlobalPODConfig,
                 loo: LeaveOneOutResult | None = None) -> str:
     """Log the summary and save it as ``gpod_summary.txt``."""
     summary = summary_text(result, config, loo)
-    logger.info("\n%s", summary)
-    output_dir = Path(output_dir or config.default_output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    (output_dir / SUMMARY_FILENAME).write_text(summary, encoding="utf-8")
+    save_summary(summary, output_dir or config.default_output_dir,
+                 SUMMARY_FILENAME)
     return summary
 
 

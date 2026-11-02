@@ -6,7 +6,7 @@ giving one spatial basis for all of them.
 
 Layers, from the inside out (each depends only on the ones before it)::
 
-    registry, pooling      strategies: how simulations are centred / weighted
+    pooling                strategies: how simulations are centred / weighted
     config                 what to pool
     snapshots              loading and preparing the simulations
     core                   the numerics (pooled SVD, GlobalBasis)

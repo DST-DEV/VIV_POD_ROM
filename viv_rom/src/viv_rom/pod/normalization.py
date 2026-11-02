@@ -3,17 +3,17 @@
 A normaliser answers one question: *by what factor should each force
 component at each spanwise section be multiplied?* It returns that as
 :class:`ComponentScales` and never touches the data itself. Several
-normalisers can be chained; their factors multiply. Applying/inverting the
+normalisers can be chained (their factors multiply). Applying/inverting the
 combined factors is the job of :class:`FieldScaling`, so strategies stay tiny
 and independent of the snapshot-matrix layout.
 
 Built-in strategies
 -------------------
-``"dynamic_pressure"`` -- :class:`DynamicPressureNormalizer`
+``"dynamic_pressure"``: :class:`DynamicPressureNormalizer`
     ``F / q`` with ``q = 0.5 * rho * U**2``: makes cases at different wind
     speeds comparable (the quantity becomes a length, i.e. a force
     coefficient times chord).
-``"work"`` -- :class:`WorkWeightNormalizer`
+``"work"``: :class:`WorkWeightNormalizer`
     ``F * v_amp(y)`` with ``v_amp = phi(y) * A * omega`` the amplitude of the
     prescribed velocity. The weighted field is the (signed) sectional power
     amplitude [W/m], so the POD energy measures how strongly each section
@@ -35,19 +35,30 @@ command line.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Callable, Protocol, Sequence, runtime_checkable
+from typing import Protocol, Sequence, runtime_checkable
 
 import numpy as np
 
 from viv_rom.domain.motion import ForcedMotion
 from viv_rom.pod.core import FieldInfo
+from viv_rom.registry import Registry
 
 RHO_AIR = 1.225  # [kg/m^3]
 
 
-# ---------------------------------------------------------------------------
+# =============================================================================
 # Data passed to / returned from strategies
-# ---------------------------------------------------------------------------
+# =============================================================================
+class ContextSettings(Protocol):
+    """The settings :meth:`NormalizationContext.from_config` reads."""
+    motion: ForcedMotion
+    f_forcing: float
+    air_density: float
+
+    @property
+    def effective_motion_amplitude(self) -> float: ...
+
+
 @dataclass(frozen=True, eq=False)
 class NormalizationContext:
     """Everything a strategy may need to know about the case.
@@ -73,6 +84,16 @@ class NormalizationContext:
     amplitude: float
     omega: float
     air_density: float = RHO_AIR
+
+    @classmethod
+    def from_config(cls, config: "ContextSettings", y: np.ndarray,
+                    wind_speed: float) -> "NormalizationContext":
+        """The context of a simulation with sections ``y`` at ``wind_speed``
+        under the settings of ``config`` (a ``PODConfig``)."""
+        return cls(y=y, wind_speed=wind_speed, motion=config.motion,
+                   amplitude=config.effective_motion_amplitude,
+                   omega=2 * np.pi * config.f_forcing,
+                   air_density=config.air_density)
 
 
 @dataclass(frozen=True, eq=False)
@@ -114,34 +135,25 @@ class Normalizer(Protocol):
         ...
 
 
-# ---------------------------------------------------------------------------
+# =============================================================================
 # Built-in strategies
-# ---------------------------------------------------------------------------
-_REGISTRY: dict[str, Callable[[], Normalizer]] = {}
+# =============================================================================
+_NORMALIZERS: Registry = Registry("normalizer")
 
 
 def register_normalizer(name: str):
     """Class decorator registering a no-argument factory under ``name``."""
-    def decorator(factory):
-        if name in _REGISTRY:
-            raise ValueError(f"Normalizer {name!r} is already registered.")
-        _REGISTRY[name] = factory
-        return factory
-    return decorator
+    return _NORMALIZERS.register(name)
 
 
 def available_normalizers() -> tuple[str, ...]:
     """Names accepted by :func:`make_normalizer` / ``PODConfig``."""
-    return tuple(_REGISTRY)
+    return _NORMALIZERS.names()
 
 
 def make_normalizer(name: str) -> Normalizer:
     """Instantiate a registered normaliser with its default options."""
-    try:
-        return _REGISTRY[name]()
-    except KeyError:
-        raise ValueError(f"Unknown normalization {name!r} "
-                         f"(use one of {available_normalizers()}).") from None
+    return _NORMALIZERS.get(name)()
 
 
 @register_normalizer("dynamic_pressure")
@@ -165,9 +177,7 @@ class WorkWeightNormalizer:
 
     With ``v_i(y, t) = phi_i(y) * A * omega * cos(omega t)`` the sectional
     power is ``p = Fx*vx + Fz*vz``, so ``F_i * phi_i * A * omega`` is the
-    power amplitude carried by component ``i``. The sign of ``phi`` is kept,
-    which makes the weighting exactly invertible and the sum of the weighted
-    components proportional to the power.
+    power amplitude carried by component ``i``. The sign of ``phi`` is kept.
 
     Parameters
     ----------
@@ -175,7 +185,7 @@ class WorkWeightNormalizer:
         Smallest allowed ``|weight|`` as a fraction of the largest one.
         Near the root the mode shape (and hence the weight) tends to zero,
         which would make un-weighting (reconstruction in N/m) blow up
-        round-off and truncation error. The floor bounds that; set it to 0
+        round-off and truncation error. The floor bounds that. Set it to 0
         to disable (an exactly zero weight is then rejected).
     """
     floor: float = 1e-3
@@ -197,9 +207,9 @@ class WorkWeightNormalizer:
         return ComponentScales(fx=w["Fx"], fz=w["Fz"])
 
 
-# ---------------------------------------------------------------------------
+# =============================================================================
 # Combining strategies and applying them to a snapshot matrix
-# ---------------------------------------------------------------------------
+# =============================================================================
 @dataclass(frozen=True, eq=False)
 class FieldScaling:
     """Per-point multiplicative scaling of a snapshot matrix.
