@@ -1,300 +1,229 @@
-"""Descriptive diagnostics of an SPOD: harmonic content and spectral peaks.
+"""SPOD of one simulation: the estimates and what they need.
 
-All results are frozen dataclasses with ``summary_lines()`` so the text
-report is assembled from the pieces in one place (the pipeline) and printed
-and saved identically.
+Typical use (see :mod:`viv_rom.spod.pipeline` for the file-loading wrapper)::
+
+    snapshots = build_snapshots(force_file, config)
+    result = analyse_snapshots(snapshots)
+    result.spod.mode_fractions()[result.content.bins]
+
+Each step is a function of the snapshots (or of earlier results) and exactly
+the options it needs (:class:`~viv_rom.spod.blocks.SegmentOptions`,
+:class:`ContentOptions`, :class:`InjectionOptions`), never of the whole run
+configuration. :class:`AnalysisOptions` bundles them; ``None`` switches the
+optional energy injection off. The container returned lives in
+:mod:`viv_rom.spod.results`. The numerics are those of
+:mod:`~viv_rom.spod.blocks`, :mod:`~viv_rom.spod.core`,
+:mod:`~viv_rom.spod.content`, :mod:`~viv_rom.spod.locking` and
+:mod:`~viv_rom.spod.injection`; this module wires them to the snapshots. It
+does no I/O.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+import logging
+from dataclasses import dataclass, field
+from typing import Callable
 
 import numpy as np
-from scipy.signal import find_peaks
 
-from viv_rom.spod.core import SPODResult
+from viv_rom.pod.preprocessing import Preprocessing, preprocess
+from viv_rom.reporting import log_record
+from viv_rom.spod.blocks import FourierBlocks, SegmentOptions, fourier_blocks
+from viv_rom.spod.config import SPODConfig
+from viv_rom.spod.content import (HarmonicContent, SpectralPeaks,
+                                  harmonic_content, spectral_peaks)
+from viv_rom.spod.core import (SPODResult, compute_spod,
+                               weighted_mean_square)
+from viv_rom.spod.injection import SPODInjection, spod_injection
+from viv_rom.spod.locking import PhaseLockedResponse, phase_locked_response
+from viv_rom.spod.results import SPODAnalysisResult
+from viv_rom.spod.snapshots import Snapshots
+from viv_rom.spod.weights import InnerProduct, make_inner_product
 
+__all__ = ["AnalysisOptions", "ContentOptions", "HarmonicContent",
+           "InjectionOptions", "SPODAnalysisResult", "SegmentOptions",
+           "SpectralPeaks", "analyse_snapshots", "harmonic_content",
+           "harmonic_content_of", "injection_of", "locked_response_of",
+           "spectral_peaks", "spectral_peaks_of", "weights_of"]
 
-def _band_energy(energy: np.ndarray, bins: np.ndarray, band_bins: int
-                 ) -> np.ndarray:
-    """Power within ``+-band_bins`` of each bin, counting every bin once.
-
-    With coarse resolution neighbouring harmonics are only a few bins
-    apart and their bands overlap. A bin within reach of several centres is
-    credited to the one with the strongest centre bin: its spectral leakage
-    dominates there, so the weaker line is not credited with the skirt of
-    the stronger one.
-    """
-    bins = np.asarray(bins)
-    owner = {}
-    for i, b in enumerate(bins):
-        for j in range(max(b - band_bins, 0),
-                       min(b + band_bins, len(energy) - 1) + 1):
-            if j not in owner or energy[bins[owner[j]]] < energy[b]:
-                owner[j] = i
-    out = np.zeros(len(bins))
-    for j, i in owner.items():
-        out[i] += energy[j]
-    return out
+logger = logging.getLogger(__name__)
 
 
-@dataclass(frozen=True, eq=False)
-class HarmonicContent:
-    """Power and modal structure at the forcing harmonics.
+# =============================================================================
+# Options
+# =============================================================================
+@dataclass(frozen=True)
+class ContentOptions:
+    """What is reported of the spectrum (see
+    :func:`~viv_rom.spod.content.harmonic_content` and
+    :func:`~viv_rom.spod.content.spectral_peaks`).
 
     Attributes
     ----------
-    harmonics, bins, freqs, offset_bins : ndarray, shape (H,)
-        The harmonic numbers, nearest frequency bins, exact frequencies and
-        bin offsets (in bin widths).
-    bin_power : ndarray, shape (H,)
-        ``sum_k lambda_k`` at the bin (PSD).
-    band_share : ndarray, shape (H,)
-        Fraction of the total variance within ``+-band_bins`` bins (a bin
-        shared by two harmonics is credited to the stronger one).
-    mode_fractions : ndarray, shape (H, n_show)
-        ``lambda_k / sum lambda`` at the bin for the leading modes.
-    n_for_threshold : ndarray of int, shape (H,)
-        Modes holding ``threshold`` of the power at the bin.
-    threshold : float
+    n_harmonics : int
+        Harmonics of the forcing frequency analysed: tabulated in the
+        harmonic content and used for the phase locking.
+    n_modes_show : int
+        Leading modes tabulated per harmonic.
     band_bins : int
+        Half-width (in bins) of the band summed around a line when its share
+        of the variance is reported.
+    energy_threshold : float
+        Power fraction used for "modes needed at a harmonic".
+    n_peaks : int
+        Spectral peaks listed.
     """
-    harmonics: np.ndarray
-    bins: np.ndarray
-    freqs: np.ndarray
-    offset_bins: np.ndarray
-    bin_power: np.ndarray
-    band_share: np.ndarray
-    mode_fractions: np.ndarray
-    n_for_threshold: np.ndarray
-    threshold: float
-    band_bins: int
-
-    def summary_lines(self) -> list[str]:
-        n_show = self.mode_fractions.shape[1]
-        lines = [f"--- SPOD content at the forcing harmonics "
-                 f"(band = +-{self.band_bins} bin) ---",
-                 f"{'n':>3} {'f [Hz]':>8} {'bin offset':>11} "
-                 f"{'variance share':>15} "
-                 + " ".join(f"{'mode ' + str(k + 1):>8}"
-                            for k in range(n_show))
-                 + " {'modes for "
-                 + f"{format(100 * self.threshold, 'g') + '%':>3}"]
-        for i, n in enumerate(self.harmonics):
-            shares = " ".join(f"{100 * v:7.2f}%"
-                              for v in self.mode_fractions[i])
-            lines.append(
-                f"{n:3d} {self.freqs[i]:8.4f} {self.offset_bins[i]:+11.3f} "
-                f"{100 * self.band_share[i]:14.2f}% {shares} "
-                f"{self.n_for_threshold[i]:11d}")
-        lines.append("(mode columns: share of the power at the harmonic's "
-                     "bin; a coherent, locked response sits in mode 1)")
-        return lines
+    n_harmonics: int = 3
+    n_modes_show: int = 3
+    band_bins: int = 1
+    energy_threshold: float = 0.99
+    n_peaks: int = 5
 
 
-def harmonic_content(spod: SPODResult, f_forcing: float, n_harmonics: int,
-                     n_show: int = 3, band_bins: int = 1,
-                     threshold: float = 0.99) -> HarmonicContent:
-    """Characterise the SPOD at ``f_forcing`` and its harmonics."""
-    if n_harmonics < 1 or band_bins < 0:
-        raise ValueError("n_harmonics must be >= 1 and band_bins >= 0.")
-    nyquist = spod.freqs[-1]
-    if n_harmonics * f_forcing >= nyquist:
-        raise ValueError(
-            f"Harmonic {n_harmonics} ({n_harmonics * f_forcing:.3g} Hz) is "
-            f"not below the Nyquist frequency ({nyquist:.3g} Hz).")
-    n_show = min(n_show, spod.n_modes)
-    harmonics = np.arange(1, n_harmonics + 1)
-    freqs = harmonics * f_forcing
-    bins = np.array([spod.bin_of(f) for f in freqs])
-    energy, var = spod.energy, spod.variance
-    band = _band_energy(energy, bins, band_bins) * spod.df
-    fractions = spod.mode_fractions()[bins, :n_show]
-    return HarmonicContent(
-        harmonics=harmonics, bins=bins, freqs=freqs,
-        offset_bins=np.array([spod.offset_bins(f) for f in freqs]),
-        bin_power=energy[bins],
-        band_share=band / var if var > 0 else np.zeros(len(bins)),
-        mode_fractions=fractions,
-        n_for_threshold=np.array([spod.modes_for_energy(b, threshold)
-                                  for b in bins]),
-        threshold=threshold, band_bins=band_bins)
+@dataclass(frozen=True)
+class InjectionOptions:
+    """Settings of the energy injection of the locked fundamental (see
+    :func:`~viv_rom.spod.injection.spod_injection`)."""
+    tolerance: float = 0.01
+    aggregators: tuple = ("mean", "rms", "max")
+    reference: str | Callable = "peak"
 
 
-@dataclass(frozen=True, eq=False)
-class SpectralPeaks:
-    """Strongest peaks of the total SPOD power spectrum.
+@dataclass(frozen=True)
+class AnalysisOptions:
+    """What :func:`analyse_snapshots` computes and with which settings.
 
     Attributes
     ----------
-    freqs, ratio, share, lead_share : ndarray, shape (n_peaks,)
-        Peak frequency [Hz], its ratio to the forcing frequency, share of
-        the total variance within the peak's band, and share of mode 1 at
-        the peak bin.
+    weighting : str or InnerProduct
+        Energy norm: a name registered in :mod:`viv_rom.spod.weights` or an
+        instance.
+    segments : SegmentOptions
+        The Welch blocks.
+    content : ContentOptions
+        Harmonic content, spectral peaks and phase locking.
+    injection : InjectionOptions or None
+        Energy injection of the locked fundamental (``None``: skipped).
     """
-    freqs: np.ndarray
-    ratio: np.ndarray
-    share: np.ndarray
-    lead_share: np.ndarray
-    band_bins: int
+    weighting: str | InnerProduct = "span"
+    segments: SegmentOptions = field(default_factory=SegmentOptions)
+    content: ContentOptions = field(default_factory=ContentOptions)
+    injection: InjectionOptions | None = field(
+        default_factory=InjectionOptions)
 
-    def summary_lines(self) -> list[str]:
-        lines = ["--- Strongest spectral peaks of the SPOD power ---"]
-        if len(self.freqs) == 0:
-            return lines + ["  no peaks found"]
-        lines.append(f"{'f [Hz]':>9} {'f/f_forcing':>12} "
-                     f"{'variance share':>15} {'mode 1 share':>13}")
-        for f, r, s, l in zip(self.freqs, self.ratio, self.share,
-                              self.lead_share):
-            lines.append(f"{f:9.4f} {r:12.3f} {100 * s:14.2f}% "
-                         f"{100 * l:12.2f}%")
-        return lines
+    @classmethod
+    def from_config(cls, config: SPODConfig) -> "AnalysisOptions":
+        """The analysis a run configuration asks for."""
+        return cls(
+            weighting=config.weighting,
+            segments=config.segment_options(),
+            content=ContentOptions(
+                n_harmonics=config.n_harmonics,
+                n_modes_show=config.n_modes_show,
+                band_bins=config.band_bins,
+                energy_threshold=config.energy_threshold,
+                n_peaks=config.n_peaks),
+            injection=InjectionOptions(
+                tolerance=config.energy_tolerance,
+                aggregators=config.energy_error_metrics,
+                reference=config.energy_error_reference)
+            if config.do_injection else None)
 
 
-def spectral_peaks(spod: SPODResult, f_forcing: float, n_peaks: int = 5,
-                   band_bins: int = 1, min_share: float = 1e-3
-                   ) -> SpectralPeaks:
-    """Find the strongest spectral lines in the total SPOD power spectrum.
+# =============================================================================
+# The steps
+# =============================================================================
+def weights_of(snapshots: Snapshots, weighting: str | InnerProduct
+               ) -> np.ndarray:
+    """Diagonal of the energy norm for the field of ``snapshots``."""
+    inner = (make_inner_product(weighting) if isinstance(weighting, str)
+             else weighting)
+    return inner.weights(snapshots.y, snapshots.field_info)
 
-    The total power spectrum is ``E(f) = sum_k lambda_k(f)``, the sum of the
-    SPOD eigenvalues over all modes at each frequency bin (a one-sided,
-    weighted power spectral density). The function locates its local
-    maxima, discards negligible ones, ranks the rest by peak height and
-    reports for each of the strongest ones where it is, how much of the
-    total variance it holds, and how coherent it is.
 
-    It is mainly meant to reveal lines that are *not* forcing harmonics,
-    for example a free vortex-shedding frequency appearing next to the
-    forced response. The harmonics themselves are tabulated separately by
-    :func:`harmonic_content`.
+def harmonic_content_of(spod: SPODResult, f_forcing: float,
+                        options: ContentOptions) -> HarmonicContent:
+    """Power and modal structure at the forcing harmonics."""
+    return harmonic_content(spod, f_forcing, options.n_harmonics,
+                            options.n_modes_show, options.band_bins,
+                            options.energy_threshold)
 
-    Parameters
-    ----------
-    spod : SPODResult
-        Result of :func:`~viv_rom.spod.core.compute_spod`.
-    f_forcing : float
-        Forcing frequency in Hz. Only used to express each peak frequency
-        as a multiple of it (``SpectralPeaks.ratio``).
-    n_peaks : int, default 5
-        Maximum number of peaks returned, strongest first. Fewer are
-        returned if fewer peaks survive the ``min_share`` filter.
-    band_bins : int, default 1
-        Half-width, in frequency bins, of the band summed around each
-        peak when computing its power. ``1`` (three bins in total) captures
-        a line that sits on a bin centre when a Hann window is used. Use a
-        larger value for broader lines.
-    min_share : float, default 1e-3
-        Minimum fraction of the total variance that a peak's band must
-        hold for the peak to be kept. Removes the many small random
-        maxima of a broadband spectrum. Lower it to look for weak lines.
 
-    Returns
-    -------
-    SpectralPeaks
-        Arrays of length ``<= n_peaks``, ordered from the strongest peak:
+def spectral_peaks_of(spod: SPODResult, f_forcing: float,
+                      options: ContentOptions) -> SpectralPeaks:
+    """The strongest lines of the total power spectrum."""
+    return spectral_peaks(spod, f_forcing, options.n_peaks, options.band_bins)
 
-        ``freqs`` : peak frequencies in Hz.
-        ``ratio`` : ``freqs / f_forcing``. Close to an integer for forcing
-        harmonics, non-integer for lines at their own frequency.
-        ``share`` : band power divided by the total variance (0 to 1).
-        ``lead_share`` : ``lambda_1 / sum_k lambda_k`` at the peak bin.
-        Near 1 means one coherent structure, low means the power is
-        spread over several modes (incoherent / broadband content).
-        ``band_bins`` : the value used.
 
-    Notes
-    -----
-    * The first and last bins (0 Hz and the Nyquist frequency) cannot be
-      peaks, because a local maximum needs a neighbour on each side.
-    * A line closer than two bins to a much stronger line is not a local
-      maximum, because leakage of the stronger line is larger than it at
-      the bin between them. At the default two-period blocks the second
-      harmonic is only two bins from the fundamental and can be missed.
-      Use longer blocks (``--segment-periods 4``) to separate such lines.
-    * ``share`` sums plain overlapping bands. Peaks closer than
-      ``2 * band_bins + 1`` bins both count the bins between them, so
-      their shares can add up to slightly more than their true total.
-    * Peaks are ranked by the height of the single peak bin, not by band
-      power.
+def locked_response_of(spod: SPODResult, blocks: FourierBlocks,
+                       t: np.ndarray, f_forcing: float, n_harmonics: int
+                       ) -> PhaseLockedResponse:
+    """Regress the modes on the forced displacement ``sin(n omega t)``.
 
-    See Also
-    --------
-    harmonic_content : Power and modal structure at the forcing harmonics.
+    The reference is transformed exactly like the data (``blocks.spec``,
+    ``blocks.dt``) and uses the absolute time ``t`` of the record.
     """
-    energy = spod.energy  # total power per bin, sum over modes
-    variance = spod.variance  # sum(energy) * df: total weighted power
-    n_bins = len(energy)
-
-    def band_power(bin_index: int) -> float:
-        """Power (PSD summed over the band, times df) around one bin."""
-        lo = max(bin_index - band_bins, 0)  # clamp at 0 Hz
-        hi = min(bin_index + band_bins + 1, n_bins)  # clamp at Nyquist
-        return float(energy[lo:hi].sum() * spod.df)
-
-    # Every local maximum of the spectrum. height=0 filters nothing
-    # (all energies are >= 0)
-    idx, props = find_peaks(energy, height=0.0)
-    heights = props["peak_heights"]
-
-    # Drop noise ripples: keep a peak only if its band holds at least
-    # `min_share` of the total variance.
-    keep = np.array([band_power(b) >= min_share * variance for b in idx],
-                    dtype=bool)
-    idx, heights = idx[keep], heights[keep]
-
-    # Rank by the height of the peak bin, strongest first, and keep the best
-    # `n_peaks`.
-    order = np.argsort(heights)[::-1][:n_peaks]
-    idx = idx[order]
-
-    # 4) Quantities reported for each surviving peak.
-    band = np.array([band_power(b) for b in idx])
-    share = band / variance if variance > 0 else np.zeros(len(idx))
-    # Fraction of the power at the peak bin that mode 1 carries.
-    lead_share = (spod.mode_fractions()[idx, 0] if len(idx)
-                  else np.array([]))
-
-    return SpectralPeaks(
-        freqs=spod.freqs[idx],
-        ratio=spod.freqs[idx] / f_forcing,
-        share=share,
-        lead_share=lead_share,
-        band_bins=band_bins)
+    omega = 2 * np.pi * f_forcing
+    harmonics = np.arange(1, n_harmonics + 1)
+    reference = fourier_blocks(np.sin(np.outer(harmonics * omega, t)),
+                               blocks.dt, blocks.spec)
+    return phase_locked_response(spod, blocks, reference, f_forcing,
+                                 harmonics)
 
 
-def fundamental_mode_lines(spod: SPODResult, f_forcing: float,
-                           locked=None, injection=None, n_show: int = 5
-                           ) -> list[str]:
-    """Table of the leading modes at the forcing frequency.
+def injection_of(snapshots: Snapshots, locked: PhaseLockedResponse,
+                 preprocessing: Preprocessing, options: InjectionOptions
+                 ) -> SPODInjection:
+    """Mean power injected by each locked mode of the fundamental."""
+    config, y = snapshots.config, snapshots.y
+    amp = config.effective_motion_amplitude
+    omega = 2 * np.pi * config.f_forcing
+    field_info = snapshots.field_info
+    v_amp = field_info.layout(
+        config.motion.velocity_amplitude("Fx", y, amp, omega),
+        config.motion.velocity_amplitude("Fz", y, amp, omega))
+    physical = preprocessing.scaling.invert(locked.response[0])
+    return spod_injection(
+        physical, v_amp, field_info, y, config.f_forcing,
+        tolerance=options.tolerance, aggregators=options.aggregators,
+        reference=options.reference)
 
-    ``locked`` (:class:`~viv_rom.spod.locking.PhaseLockedResponse`) and
-    ``injection`` (:class:`~viv_rom.spod.injection.SPODInjection`) are
-    optional; their columns are left out when they are ``None``.
+
+def analyse_snapshots(snapshots: Snapshots,
+                      options: AnalysisOptions | None = None
+                      ) -> SPODAnalysisResult:
+    """SPOD of one simulation with its lock-in diagnostics.
+
+    ``options`` default to those the config of ``snapshots`` asks for.
     """
-    b = spod.bin_of(f_forcing)
-    n_show = min(n_show, spod.n_modes)
-    frac = spod.mode_fractions()[b]
-    header = f"{'mode':>4} {'power %':>9} {'cum %':>8}"
-    if locked is not None:
-        header += f" {'coherence':>10} {'locked %':>9}"
-    if injection is not None:
-        header += f" {'P_k [W]':>11} {'share of P':>11}"
-    lines = [f"--- SPOD modes at the forcing frequency "
-             f"(bin {spod.freqs[b]:.4f} Hz) ---", header]
-    for k in range(n_show):
-        row = f"{k + 1:4d} {100 * frac[k]:9.2f} " \
-              f"{100 * frac[:k + 1].sum():8.2f}"
-        if locked is not None:
-            own = locked.locked_energy[0, k] / max(spod.eigenvalues[b, k],
-                                                   np.finfo(float).tiny)
-            row += (f" {locked.mode_locking[0, k]:10.3f} "
-                    f"{100 * min(own, 1.0):8.1f}%")
-        if injection is not None:
-            p = injection.mode_power[k]
-            row += (f" {p:11.4g} "
-                    f"{100 * p / injection.total_power:10.1f}%"
-                    if injection.total_power != 0 else f" {p:11.4g} {'-':>11}")
-        lines.append(row)
-    lines.append("(coherence: squared correlation of the mode's coefficients "
-                 "with the forced displacement; locked %: share of the "
-                 "mode's own power that is phase-locked)")
-    return lines
+    options = options or AnalysisOptions.from_config(snapshots.config)
+    f_forcing = snapshots.config.f_forcing
+    dt, n_periods = log_record(snapshots.y, snapshots.t, f_forcing)
+    dt = float(dt)
+    logger.info("  normalization: %s",
+                ", ".join(snapshots.scaling.names) or "none")
+
+    fluctuation, preprocessing = preprocess(snapshots.field,
+                                            snapshots.scaling)
+    weights = weights_of(snapshots, options.weighting)
+    spec = options.segments.spec(dt, f_forcing)
+    blocks = fourier_blocks(fluctuation, dt, spec)
+    spod = compute_spod(blocks, weights)
+    logger.info("  %d blocks of %d samples (%.2f periods), df = %.4g Hz",
+                blocks.n_blocks, spec.n_fft, spec.n_fft * dt * f_forcing,
+                spod.df)
+
+    content = harmonic_content_of(spod, f_forcing, options.content)
+    peaks = spectral_peaks_of(spod, f_forcing, options.content)
+    locked = locked_response_of(spod, blocks, snapshots.t, f_forcing,
+                                options.content.n_harmonics)
+    injection = None
+    if options.injection is not None:
+        injection = injection_of(snapshots, locked, preprocessing,
+                                 options.injection)
+
+    return SPODAnalysisResult(
+        force_file=snapshots.force_file, field_info=snapshots.field_info,
+        preprocessing=preprocessing, blocks=blocks, spod=spod,
+        content=content, peaks=peaks, locked=locked, injection=injection,
+        dt=dt, n_periods=n_periods,
+        time_mean_square=weighted_mean_square(weights, fluctuation))

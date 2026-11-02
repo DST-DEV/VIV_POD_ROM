@@ -77,6 +77,45 @@ class SegmentSpec:
         return get_window(self.window, self.n_fft)
 
 
+@dataclass(frozen=True)
+class SegmentOptions:
+    """How the user asks for the blocks (turned into a
+    :class:`SegmentSpec` once the sampling interval is known).
+
+    Attributes
+    ----------
+    segment_periods : float
+        Block length in forcing periods. With a whole number of samples per
+        period the forcing frequency and its harmonics fall exactly on bins;
+        the frequency resolution is ``f_forcing / segment_periods``.
+    n_fft : int or None
+        Block length in samples; overrides ``segment_periods``.
+    overlap : float
+        Fraction of overlap between blocks, ``0 <= overlap < 1``.
+    window : str
+        Taper applied to each block (:func:`scipy.signal.get_window`).
+    """
+    segment_periods: float = 4.0
+    n_fft: int | None = None
+    overlap: float = 0.5
+    window: str = "hann"
+
+    def __post_init__(self):
+        if self.segment_periods <= 0:
+            raise ValueError("segment_periods must be positive.")
+        if not 0 <= self.overlap < 1:
+            raise ValueError("overlap must satisfy 0 <= overlap < 1.")
+
+    def spec(self, dt: float, f_forcing: float) -> SegmentSpec:
+        """Block layout for a record sampled every ``dt`` seconds."""
+        if self.n_fft is not None:
+            return SegmentSpec(int(self.n_fft),
+                               int(round(self.overlap * self.n_fft)),
+                               self.window)
+        return SegmentSpec.for_period(dt, f_forcing, self.segment_periods,
+                                      self.overlap, self.window)
+
+
 @dataclass(frozen=True, eq=False)
 class FourierBlocks:
     """Fourier coefficients of all blocks.

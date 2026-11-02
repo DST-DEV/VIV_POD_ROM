@@ -110,6 +110,15 @@ class SPODResult:
                          self.weights, blocks.q[bin_index], optimize=True)
 
 
+def weighted_mean_square(weights: np.ndarray, fluctuation: np.ndarray
+                         ) -> float:
+    """Time mean of ``x^T W x`` for the snapshots (columns) of
+    ``fluctuation``: the time-domain value ``SPODResult.variance`` estimates.
+    """
+    return float(np.mean(np.sum(weights[:, None] * fluctuation ** 2,
+                                axis=0)))
+
+
 def compute_spod(blocks: FourierBlocks, weights: np.ndarray,
                  rel_tol: float = 1e-12) -> SPODResult:
     """SPOD of Fourier blocks under the diagonal weight ``weights``.

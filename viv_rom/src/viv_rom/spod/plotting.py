@@ -1,7 +1,7 @@
 """Figures for the SPOD analysis.
 
 Every function returns the created :class:`matplotlib.figure.Figure` and does
-not save or close it (see :func:`viv_rom.spod.pipeline.write_figures`).
+not save or close it (see :mod:`viv_rom.spod.figures`).
 Frequencies are shown relative to the forcing frequency.
 """
 from __future__ import annotations
@@ -12,7 +12,7 @@ from matplotlib.figure import Figure
 
 from viv_rom.domain.motion import ForcedMotion
 from viv_rom.pod.core import FieldInfo
-from viv_rom.spod.analysis import HarmonicContent
+from viv_rom.spod.content import HarmonicContent
 from viv_rom.spod.core import SPODResult
 from viv_rom.spod.injection import SPODInjection
 from viv_rom.spod.locking import PhaseLockedResponse

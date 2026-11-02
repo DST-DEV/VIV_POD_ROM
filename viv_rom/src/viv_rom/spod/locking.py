@@ -90,6 +90,13 @@ class PhaseLockedResponse:
                          out=np.zeros(len(self.total_energy)),
                          where=self.total_energy > 0)
 
+    @property
+    def fundamental_mode_share(self) -> np.ndarray:
+        """Share of each mode in the locked power of the fundamental, shape
+        ``(n_modes,)`` (sums to 1; all zero if nothing is locked)."""
+        locked = self.locked_energy[0]
+        return np.divide(locked, locked.sum() or 1.0)
+
     def total_response(self) -> np.ndarray:
         """``sum_k H_k`` (all modes), shape (H, n_points)."""
         return self.response.sum(axis=2)

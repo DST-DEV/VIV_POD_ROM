@@ -452,6 +452,41 @@ SPOD mode, whereas the real POD of the same data needs several.
   `01_eigenvalue_spectrum`, `02_harmonic_modal_content`,
   `03_leading_mode_map`, `04_locked_modes`, `05_injection`.
 
+### Extending the SPOD
+
+`viv_rom.spod` is layered like `viv_rom.pod` and `viv_rom.spectral` (each
+module depends only on the ones before it): the numerics (`weights`,
+`blocks`, `core`, `content`, `locking`, `injection`) -> `config` ->
+`snapshots` (the *same* prepared snapshots as the POD: raw field, layout and
+normalisation scaling) -> `results` -> `analysis` (`analyse_snapshots`) ->
+`report`, `plotting` (draws what it is given, estimates nothing) ->
+`figures` (catalogue) -> `pipeline` (sequencing only). Every way to add a
+variant leaves the existing code untouched:
+
+* an *energy norm* is registered with `register_inner_product("name")`
+  (`viv_rom.spod.weights`, backed by the shared `Registry`) and is then
+  accepted by `SPODConfig(weighting=)` and offered by `--weighting`; an
+  `InnerProduct` instance can also be given directly in
+  `AnalysisOptions(weighting=...)`;
+* a *figure* is a function `FigureContext -> Figure` registered with
+  `@register_figure("06_name", when=lambda ctx: ...)`
+  (`viv_rom.spod.figures`);
+* a *section of the text report* is a function in `viv_rom/spod/report.py`
+  from the result to lines of text (no lines: the section is left out);
+* the *data source* is a `loader(SPODConfig) -> ForceFieldFile` passed to
+  `analyse` or `run` (default: read the `.1HY` files), so the pipeline also
+  runs on in-memory data;
+* the *analysis* of `analyse_snapshots` is chosen with
+  `AnalysisOptions(weighting=..., segments=SegmentOptions(...),
+  content=ContentOptions(...), injection=InjectionOptions(...))`
+  (`injection=None` switches the energy injection off) rather than through
+  the whole `SPODConfig`; `AnalysisOptions.from_config(config)` is what a run
+  uses.
+
+Results written by earlier versions (`spod_results.npz`) still load: the
+classes that moved (`SPODAnalysisResult`, `HarmonicContent`,
+`SpectralPeaks`) remain importable from their former modules.
+
 ## Conventions
 
 * Sectional fields (`Fx`, `Fz`, POD snapshot matrices) have shape
@@ -479,17 +514,23 @@ SPOD mode, whereas the real POD of the same data needs several.
       spectral/ core forcing_response cycle_energy shedding sweep
                 config snapshots results analysis report plotting figures
                 pipeline cli
-      spod/     config weights blocks core locking injection analysis plotting
+      spod/     weights blocks core content locking injection
+                config snapshots results analysis report plotting figures
                 pipeline cli
 
 ## Adding a method (worked example: `spod`)
 
-1. Create `viv_rom/spod/` with `config.py` (`SPODConfig(CaseConfig)`),
-   numerics, `pipeline.py` (`analyse`, `write_figures`, `run`) and `cli.py`.
-   Reuse the shared plumbing: a `FigureCatalogue` for the figures
-   (`viv_rom/figures.py`), `save_summary` for the text report
+1. Create `viv_rom/spod/` with `config.py` (`SPODConfig(CaseConfig)`), the
+   numerics, `results.py` (the result container), `analysis.py`
+   (`analyse_snapshots(snapshots, options)`), `report.py` (the text),
+   `figures.py` (the catalogue), `pipeline.py` (`analyse`, `write_figures`,
+   `run`) and `cli.py`. Reuse the shared plumbing: `Snapshots` /
+   `build_snapshots` of the POD when the method decomposes the same field, a
+   `FigureCatalogue` for the figures (`viv_rom/figures.py`), `save_summary`
+   and `log_record` for the text report and the record log
    (`viv_rom/reporting.py`), a `Registry` for any named strategy
-   (`viv_rom/registry.py`); see `viv_rom/pod/figures.py` for the pattern.
+   (`viv_rom/registry.py`) and `ForceFileView` for the `y`, `t`, `Fx`, `Fz`
+   views; see `viv_rom/spod/` for the pattern.
 2. `cli.py` exposes `add_arguments(parser)` and `run_from_args(args)`;
    import the pipeline *inside* `run_from_args`.
 3. Register it in `METHODS` in `viv_rom/cli.py` and add a `viv-spod`

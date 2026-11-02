@@ -6,7 +6,8 @@ of ``W`` for a given field layout. The default integrates over the span
 (``sum_j w_j |x_j|^2 ~ integral |F|^2 dy``), which makes the result
 independent of how the 100 sections happen to be distributed.
 
-Adding a weighting (Open/Closed)::
+Adding a weighting (Open/Closed; the registry is the shared
+:class:`~viv_rom.registry.Registry`)::
 
     @register_inner_product("root_heavy")
     class RootHeavy:
@@ -17,12 +18,13 @@ Adding a weighting (Open/Closed)::
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Callable, Protocol, runtime_checkable
+from typing import Protocol, runtime_checkable
 
 import numpy as np
 
 from viv_rom.pod.core import FieldInfo
 from viv_rom.pod.energy_injection import trapezoid_weights
+from viv_rom.registry import Registry
 
 
 @runtime_checkable
@@ -36,30 +38,22 @@ class InnerProduct(Protocol):
         ...
 
 
-_REGISTRY: dict[str, Callable[[], InnerProduct]] = {}
+_INNER_PRODUCTS: Registry = Registry("weighting")
 
 
 def register_inner_product(name: str):
     """Class decorator registering a no-argument factory under ``name``."""
-    def decorator(factory):
-        if name in _REGISTRY:
-            raise ValueError(f"Inner product {name!r} is already registered.")
-        _REGISTRY[name] = factory
-        return factory
-    return decorator
+    return _INNER_PRODUCTS.register(name)
 
 
 def available_inner_products() -> tuple[str, ...]:
-    return tuple(_REGISTRY)
+    """Names accepted by :func:`make_inner_product` / ``SPODConfig``."""
+    return _INNER_PRODUCTS.names()
 
 
 def make_inner_product(name: str) -> InnerProduct:
-    try:
-        return _REGISTRY[name]()
-    except KeyError:
-        raise ValueError(f"Unknown weighting {name!r} "
-                         f"(use one of {available_inner_products()}).") \
-            from None
+    """Instantiate a registered inner product."""
+    return _INNER_PRODUCTS.get(name)()
 
 
 @register_inner_product("span")

@@ -9,7 +9,7 @@ from viv_rom.pod.core import FIELD_OPTIONS
 from viv_rom.pod.energy_injection import (resolve_aggregators,
                                           resolve_reference)
 from viv_rom.pod.normalization import (RHO_AIR, Normalizer, make_normalizer)
-from viv_rom.spod.blocks import SegmentSpec
+from viv_rom.spod.blocks import SegmentOptions, SegmentSpec
 from viv_rom.spod.weights import make_inner_product
 
 
@@ -85,10 +85,7 @@ class SPODConfig(CaseConfig):
             self.normalization = (self.normalization,)
         self.normalization = tuple(self.normalization)
         self.normalizers()
-        if self.segment_periods <= 0:
-            raise ValueError("segment_periods must be positive.")
-        if not 0 <= self.overlap < 1:
-            raise ValueError("overlap must satisfy 0 <= overlap < 1.")
+        self.segment_options()                         # fail early
         if self.n_harmonics < 1 or self.n_modes_show < 1 \
                 or self.band_bins < 0 or self.n_peaks < 0:
             raise ValueError("n_harmonics and n_modes_show must be >= 1; "
@@ -106,15 +103,15 @@ class SPODConfig(CaseConfig):
         return tuple(make_normalizer(n) if isinstance(n, str) else n
                      for n in self.normalization)
 
+    def segment_options(self) -> SegmentOptions:
+        """The block settings of this run."""
+        return SegmentOptions(segment_periods=self.segment_periods,
+                              n_fft=self.n_fft, overlap=self.overlap,
+                              window=self.window)
+
     def segment_spec(self, dt: float) -> SegmentSpec:
         """Block layout for a record sampled every ``dt`` seconds."""
-        if self.n_fft is not None:
-            return SegmentSpec(int(self.n_fft),
-                               int(round(self.overlap * self.n_fft)),
-                               self.window)
-        return SegmentSpec.for_period(dt, self.f_forcing,
-                                      self.segment_periods, self.overlap,
-                                      self.window)
+        return self.segment_options().spec(dt, self.f_forcing)
 
     @property
     def default_output_dir(self):

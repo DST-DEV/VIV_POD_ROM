@@ -14,17 +14,26 @@ Where the force field comes from is a parameter: loading functions take a
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Protocol
 
 import numpy as np
 
 from viv_rom.domain.data import ForceFieldFile, ForceFileView
 from viv_rom.loading import CaseLoader
-from viv_rom.pod.config import PODConfig
 from viv_rom.pod.core import FieldInfo, build_field_matrix
 from viv_rom.pod.energy_injection import work_alignment_weights
-from viv_rom.pod.normalization import FieldScaling, NormalizationContext
+from viv_rom.pod.normalization import (ContextSettings, FieldScaling,
+                                       NormalizationContext, Normalizer)
 
-__all__ = ["CaseLoader", "Snapshots", "build_snapshots"]
+__all__ = ["CaseLoader", "SnapshotSettings", "Snapshots", "build_snapshots"]
+
+
+class SnapshotSettings(ContextSettings, Protocol):
+    """What preparing snapshots reads from a run configuration: the field
+    selection and the normalisation (``PODConfig``, ``SPODConfig``, ...)."""
+    field: str
+
+    def normalizers(self) -> tuple[Normalizer, ...]: ...
 
 
 @dataclass(frozen=True, eq=False)
@@ -33,8 +42,9 @@ class Snapshots(ForceFileView):
 
     Attributes
     ----------
-    config : PODConfig
-        Config of this simulation.
+    config : SnapshotSettings
+        Config of this simulation (any method whose config has the field
+        selection and normalisation of :class:`SnapshotSettings`).
     force_file : ForceFieldFile
         The loaded force field (cropped like ``field``).
     field : ndarray, shape (n_points, n_t)
@@ -44,7 +54,7 @@ class Snapshots(ForceFileView):
     scaling : FieldScaling
         Per-point normalisation of this case (identity if none).
     """
-    config: PODConfig
+    config: SnapshotSettings
     force_file: ForceFieldFile
     field: np.ndarray
     field_info: FieldInfo
@@ -71,7 +81,7 @@ class Snapshots(ForceFileView):
                                       self.field_info, self.scaling.factors)
 
 
-def build_snapshots(force_file: ForceFieldFile, config: PODConfig
+def build_snapshots(force_file: ForceFieldFile, config: SnapshotSettings
                     ) -> Snapshots:
     """Prepare a loaded force field for decomposition (no I/O).
 
