@@ -27,6 +27,7 @@ from viv_rom.pod.preprocessing import (PhysicalReconstructor, Preprocessing,
                                        preprocess)
 from viv_rom.pod.results import PODAnalysisResult
 from viv_rom.pod.snapshots import Snapshots
+from viv_rom.reporting import log_record
 
 __all__ = ["AnalysisOptions", "PODAnalysisResult", "analyse_snapshots",
            "decompose", "station_index_of"]
@@ -90,12 +91,7 @@ def analyse_snapshots(snapshots: Snapshots,
     """
     options = options or AnalysisOptions.from_config(snapshots.config)
     y, t = snapshots.y, snapshots.t
-    dt = t[1] - t[0]
-    n_periods = (t[-1] - t[0]) / (1.0 / snapshots.config.f_forcing)
-    logger.info("  %d snapshots, dt = %.6g s, spanning ~%.1f forcing periods",
-                len(t), dt, n_periods)
-    logger.info("  %d spanwise stations, y = %.1f to %.1f m",
-                len(y), y[0], y[-1])
+    dt, n_periods = log_record(y, t, snapshots.config.f_forcing)
     logger.info("  normalization: %s",
                 ", ".join(snapshots.scaling.names) or "none")
 

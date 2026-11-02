@@ -14,23 +14,21 @@ Where the force field comes from is a parameter: loading functions take a
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Callable
 
 import numpy as np
 
-from viv_rom.domain.data import ForceFieldFile
+from viv_rom.domain.data import ForceFieldFile, ForceFileView
+from viv_rom.loading import CaseLoader
 from viv_rom.pod.config import PODConfig
 from viv_rom.pod.core import FieldInfo, build_field_matrix
 from viv_rom.pod.energy_injection import work_alignment_weights
 from viv_rom.pod.normalization import FieldScaling, NormalizationContext
 
-#: Reads the force field selected by a case config. Raises
-#: ``FileNotFoundError`` if there is none.
-CaseLoader = Callable[[PODConfig], ForceFieldFile]
+__all__ = ["CaseLoader", "Snapshots", "build_snapshots"]
 
 
 @dataclass(frozen=True, eq=False)
-class Snapshots:
+class Snapshots(ForceFileView):
     """One simulation prepared for decomposition.
 
     Attributes
@@ -51,14 +49,6 @@ class Snapshots:
     field: np.ndarray
     field_info: FieldInfo
     scaling: FieldScaling
-
-    @property
-    def y(self) -> np.ndarray:
-        return self.force_file.data.y
-
-    @property
-    def t(self) -> np.ndarray:
-        return self.force_file.data.t
 
     @property
     def n_points(self) -> int:

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from viv_rom.domain.data import ForceFieldFile
+from viv_rom.domain.data import ForceFieldFile, ForceFileView
 from viv_rom.pod.core import FieldInfo, PODResult
 from viv_rom.pod.energy_injection import EnergyInjection
 from viv_rom.pod.phase import HarmonicPhases
@@ -18,7 +18,7 @@ from viv_rom.pod.power import PowerCheck
 from viv_rom.pod.preprocessing import PhysicalReconstructor, Preprocessing
 
 
-class DecomposedCase:
+class DecomposedCase(ForceFileView):
     """Views shared by every result that decomposes one simulation.
 
     A mixin for dataclasses with the attributes ``force_file``, ``pod`` and
@@ -33,14 +33,6 @@ class DecomposedCase:
     def reconstruct(self) -> PhysicalReconstructor:
         """``reconstruct(r)``: rank-``r`` field in physical units (N/m)."""
         return PhysicalReconstructor(self.pod, self.preprocessing)
-
-    @property
-    def y(self) -> np.ndarray:
-        return self.force_file.data.y
-
-    @property
-    def t(self) -> np.ndarray:
-        return self.force_file.data.t
 
 
 @dataclass(frozen=True, eq=False)
@@ -80,11 +72,3 @@ class PODAnalysisResult(DecomposedCase):
     power: PowerCheck | None = None
     energy: EnergyInjection | None = None
     phases: HarmonicPhases | None = None
-
-    @property
-    def Fx(self) -> np.ndarray:
-        return self.force_file.data.Fx
-
-    @property
-    def Fz(self) -> np.ndarray:
-        return self.force_file.data.Fz

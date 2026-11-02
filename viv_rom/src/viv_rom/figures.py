@@ -10,12 +10,21 @@ decorated function: neither the pipeline nor the writer changes::
     @register_figure("10_my_figure", when=lambda ctx: ctx.result.x is not None)
     def _my_figure(ctx):
         return my_plot(ctx.result)
+
+Some methods have one figure per component of the run, and the components are
+only known when the run is made. They register a *series*, a function that
+yields ``(file name, figure)`` pairs::
+
+    @register_series("03_spectrogram")
+    def _spectrograms(ctx):
+        for key, data in ctx.components.items():
+            yield f"03_spectrogram_{key}", my_plot(data)
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Generic, Iterator, TypeVar
+from typing import Callable, Generic, Iterable, Iterator, TypeVar
 
 import matplotlib.pyplot as plt
 from matplotlib.figure import Figure
@@ -31,6 +40,24 @@ class FigureSpec(Generic[C]):
     name: str
     build: Callable[[C], Figure]
     when: Callable[[C], bool]
+
+    def draw(self, ctx: C) -> Iterator[tuple[str, Figure]]:
+        yield self.name, self.build(ctx)
+
+
+@dataclass(frozen=True)
+class FigureSeriesSpec(Generic[C]):
+    """A registered series: how to draw its figures and when it applies.
+
+    ``build(ctx)`` yields ``(file name, figure)`` pairs. ``name`` only
+    orders the series among the other figures.
+    """
+    name: str
+    build: Callable[[C], Iterable[tuple[str, Figure]]]
+    when: Callable[[C], bool]
+
+    def draw(self, ctx: C) -> Iterator[tuple[str, Figure]]:
+        yield from self.build(ctx)
 
 
 def save_figure(fig: Figure, output_dir: Path, name: str, dpi: int = 150
@@ -51,7 +78,8 @@ class FigureCatalogue(Generic[C]):
     """The figures of one method, drawn from a context of type ``C``."""
 
     def __init__(self):
-        self._figures: Registry[FigureSpec[C]] = Registry("figure")
+        self._figures: Registry[FigureSpec[C] | FigureSeriesSpec[C]] = \
+            Registry("figure")
 
     def register(self, name: str, *,
                  when: Callable[[C], bool] | None = None):
@@ -66,8 +94,23 @@ class FigureCatalogue(Generic[C]):
             return build
         return decorator
 
+    def register_series(self, name: str, *,
+                        when: Callable[[C], bool] | None = None):
+        """Decorator registering ``build(ctx) -> (file name, Figure) pairs``
+        as the series ``name`` (one figure per component of the run, say).
+
+        The pairs are drawn lazily, one at a time. ``when(ctx)`` decides
+        whether the series is made for this run (default: always).
+        """
+        def decorator(build):
+            self._figures.add(name, FigureSeriesSpec(name, build,
+                                                     when or _always))
+            return build
+        return decorator
+
     def names(self) -> tuple[str, ...]:
-        """Names of all registered figures, in file order."""
+        """Names of all registered figures (a series under its own name), in
+        file order."""
         return tuple(sorted(self._figures.names()))
 
     def make(self, ctx: C) -> Iterator[tuple[str, Figure]]:
@@ -76,7 +119,7 @@ class FigureCatalogue(Generic[C]):
         for name in self.names():
             spec = self._figures.get(name)
             if spec.when(ctx):
-                yield name, spec.build(ctx)
+                yield from spec.draw(ctx)
 
     def save(self, ctx: C, output_dir: Path, dpi: int = 150) -> list[Path]:
         """Save every applicable figure as PNG and SVG in ``output_dir``.

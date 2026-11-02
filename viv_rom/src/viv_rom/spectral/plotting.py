@@ -1,10 +1,20 @@
 """Figures for the spectral analysis.
 
-Every function returns the created :class:`matplotlib.figure.Figure` and does
-not save or close it; see :func:`viv_rom.spectral.pipeline.write_figures`.
+Every function draws what it is given and returns the created
+:class:`matplotlib.figure.Figure`. It neither estimates a spectrum nor saves or
+closes the figure. The estimates are made by the figure catalogue
+(:mod:`viv_rom.spectral.figures`) with the numerics of
+:mod:`viv_rom.spectral.core`, and the figures are saved by the shared
+:class:`~viv_rom.figures.FigureCatalogue`.
 
-``components`` arguments are ``{"fx"/"fz": array (n_stations, n_steps)}``
-dicts, as returned by :func:`viv_rom.spectral.core.select_components`.
+The spectra of the components are passed as ``{key: estimate}`` dicts, with
+``key`` the component of the force frame (``"fx"``/``"fz"``, ``"fpar"``/
+``"fperp"``, ...), in the layout the estimators return them:
+
+* ``(freqs, psd)`` per station for :func:`plot_station_psd`,
+* ``(freqs, map)`` with ``map`` of shape ``(n_stations, n_freqs)`` for the
+  PSD and amplitude maps,
+* ``(freqs, phase, magnitude)`` for the phase map.
 """
 from __future__ import annotations
 
@@ -12,15 +22,13 @@ from typing import Mapping, Sequence
 
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 
+from viv_rom.spectral.core import COMPONENT_LABELS
 from viv_rom.spectral.cycle_energy import CycleEnergy
 from viv_rom.spectral.forcing_response import ForcingResponse
 from viv_rom.spectral.shedding import SheddingFrequencies
-from viv_rom.spectral.core import (COMPONENT_LABELS, compute_psd,
-                                   compute_spanwise_amplitude,
-                                   compute_spanwise_phase,
-                                   compute_spanwise_psd, compute_spectrogram)
 
 
 def _label(labels: Mapping[str, str] | None, key: str) -> str:
@@ -32,27 +40,34 @@ def _panels(n: int):
     return fig, axes[0]
 
 
-def plot_station_psd(y: np.ndarray, t: np.ndarray,
-                     components: Mapping[str, np.ndarray],
-                     stations: Sequence[int], f_forcing: float,
-                     n_harmonics: int, nperseg: int | None,
-                     noverlap: int | None,
+def _mark_harmonics(ax: Axes, f_forcing: float, n_harmonics: int, *,
+                    vertical: bool, color: str, label: str | None = None
+                    ) -> None:
+    """Dashed lines at the integer harmonics of the forcing frequency
+    (vertical lines if frequency is on the x axis, else horizontal)."""
+    draw = ax.axvline if vertical else ax.axhline
+    for h in range(1, n_harmonics + 1):
+        extra = {"label": label} if label and h == 1 else {}
+        draw(h * f_forcing, color=color, ls="--", lw=0.8, **extra)
+
+
+def plot_station_psd(y: np.ndarray, stations: Sequence[int],
+                     spectra: Mapping[str, Sequence[tuple[np.ndarray,
+                                                          np.ndarray]]],
+                     f_forcing: float, n_harmonics: int,
                      labels: Mapping[str, str] | None = None) -> Figure:
     """PSD (Welch) at selected stations, one panel per force component.
 
-    Integer harmonics of the forcing frequency are drawn as vertical lines.
+    ``spectra[key][i]`` is ``(freqs, psd)`` at ``stations[i]``. Integer
+    harmonics of the forcing frequency are drawn as vertical lines.
     """
-    dt = t[1] - t[0]
-    fig, axes = _panels(len(components))
+    fig, axes = _panels(len(spectra))
 
-    for ax, (key, data) in zip(axes, components.items()):
-        for st in stations:  # Plot PSD of each station
-            freqs, psd = compute_psd(data[st, :], dt=dt,
-                                     nperseg=nperseg, noverlap=noverlap)
+    for ax, (key, per_station) in zip(axes, spectra.items()):
+        for st, (freqs, psd) in zip(stations, per_station):
             ax.semilogy(freqs, psd, label=f"y = {y[st]:.1f} m")
-        for h in range(1, n_harmonics + 1):  # Add harmonics as dashed lines
-            ax.axvline(h * f_forcing, color="gray", ls="--", lw=0.8,
-                       label="forcing harmonics" if h == 1 else None)
+        _mark_harmonics(ax, f_forcing, n_harmonics, vertical=True,
+                        color="gray", label="forcing harmonics")
         ax.set_xlim(0, (n_harmonics + 1) * f_forcing)
         ax.set_xlabel("frequency [Hz]")
         ax.set_ylabel("PSD")
@@ -63,20 +78,18 @@ def plot_station_psd(y: np.ndarray, t: np.ndarray,
     return fig
 
 
-def plot_spanwise_map(y: np.ndarray, t: np.ndarray,
-                      components: Mapping[str, np.ndarray], f_forcing: float,
-                      n_harmonics: int, nperseg: int | None,
-                      noverlap: int | None,
+def plot_spanwise_map(y: np.ndarray,
+                      maps: Mapping[str, tuple[np.ndarray, np.ndarray]],
+                      f_forcing: float, n_harmonics: int,
                       labels: Mapping[str, str] | None = None) -> Figure:
-    """Frequency-vs-span heatmap of log10(PSD), one panel per component."""
-    dt = t[1] - t[0]
-    fig, axes = _panels(len(components))
+    """Frequency-vs-span heatmap of log10(PSD), one panel per component.
+
+    ``maps[key]`` is ``(freqs, psd_map)``.
+    """
+    fig, axes = _panels(len(maps))
     f_max = (n_harmonics + 1) * f_forcing
 
-    for ax, (key, data) in zip(axes, components.items()):
-        freqs, psd_map = compute_spanwise_psd(data, dt=dt, nperseg=nperseg,
-                                              noverlap=noverlap)
-
+    for ax, (key, (freqs, psd_map)) in zip(axes, maps.items()):
         # Filter for selected frequency range
         keep = freqs <= f_max
         psd_map = psd_map[:, keep]
@@ -87,8 +100,8 @@ def plot_spanwise_map(y: np.ndarray, t: np.ndarray,
         pcm = ax.pcolormesh(y, freqs[keep],
                             np.log10(psd_map.T),
                             shading="auto", cmap="magma")
-        for h in range(1, n_harmonics + 1):
-            ax.axhline(h * f_forcing, color="cyan", ls="--", lw=0.8)
+        _mark_harmonics(ax, f_forcing, n_harmonics, vertical=False,
+                        color="cyan")
         ax.set_xlabel("spanwise station y [m]")
         ax.set_ylabel("frequency [Hz]")
         ax.set_title(_label(labels, key))
@@ -98,31 +111,28 @@ def plot_spanwise_map(y: np.ndarray, t: np.ndarray,
     return fig
 
 
-def plot_spanwise_amplitude_map(y: np.ndarray, t: np.ndarray,
-                                components: Mapping[str, np.ndarray],
+def plot_spanwise_amplitude_map(y: np.ndarray,
+                                maps: Mapping[str, tuple[np.ndarray,
+                                                         np.ndarray]],
                                 f_forcing: float, n_harmonics: int,
-                                nperseg: int | None, noverlap: int | None,
                                 labels: Mapping[str, str] | None = None
                                 ) -> Figure:
     """Frequency-vs-span heatmap of peak amplitude (linear, e.g. N/m).
 
-    The "force contribution per frequency" view. A linear colour scale is
-    used deliberately: the colour axis reads directly in force units rather
-    than a squared, per-Hz, log-compressed quantity.
+    ``maps[key]`` is ``(freqs, amplitude_map)``. The "force contribution per
+    frequency" view. A linear colour scale is used deliberately: the colour
+    axis reads directly in force units rather than a squared, per-Hz,
+    log-compressed quantity.
     """
-    dt = t[1] - t[0]
-    fig, axes = _panels(len(components))
+    fig, axes = _panels(len(maps))
     f_max = (n_harmonics + 1) * f_forcing
 
-    for ax, (key, data) in zip(axes, components.items()):
-        freqs, amp_map = compute_spanwise_amplitude(data, dt=dt,
-                                                    nperseg=nperseg,
-                                                    noverlap=noverlap)
+    for ax, (key, (freqs, amp_map)) in zip(axes, maps.items()):
         keep = freqs <= f_max
         pcm = ax.pcolormesh(y, freqs[keep], amp_map[:, keep].T,
                             shading="auto", cmap="magma", vmin=0.0)
-        for h in range(1, n_harmonics + 1):
-            ax.axhline(h * f_forcing, color="cyan", ls="--", lw=0.8)
+        _mark_harmonics(ax, f_forcing, n_harmonics, vertical=False,
+                        color="cyan")
         ax.set_xlabel("spanwise station y [m]")
         ax.set_ylabel("frequency [Hz]")
         ax.set_title(f"{_label(labels, key)} amplitude")
@@ -132,24 +142,24 @@ def plot_spanwise_amplitude_map(y: np.ndarray, t: np.ndarray,
     return fig
 
 
-def plot_spanwise_phase_map(y: np.ndarray, t: np.ndarray,
-                            components: Mapping[str, np.ndarray],
+def plot_spanwise_phase_map(y: np.ndarray,
+                            maps: Mapping[str, tuple[np.ndarray, np.ndarray,
+                                                     np.ndarray]],
                             f_forcing: float, n_harmonics: int,
                             mag_threshold_db: float | None,
                             labels: Mapping[str, str] | None = None
                             ) -> Figure:
     """Frequency-vs-span heatmap of phase [rad], one panel per component.
 
-    Phase is only meaningful where there is real spectral content, so bins
-    whose FFT magnitude is more than ``mag_threshold_db`` below that panel's
-    peak magnitude are masked out; ``None`` disables masking.
+    ``maps[key]`` is ``(freqs, phase_map, mag_map)``. Phase is only
+    meaningful where there is real spectral content, so bins whose FFT
+    magnitude is more than ``mag_threshold_db`` below that panel's peak
+    magnitude are masked out; ``None`` disables masking.
     """
-    dt = t[1] - t[0]
-    fig, axes = _panels(len(components))
+    fig, axes = _panels(len(maps))
     f_max = (n_harmonics + 1) * f_forcing
 
-    for ax, (key, data) in zip(axes, components.items()):
-        freqs, phase_map, mag_map = compute_spanwise_phase(data, dt)
+    for ax, (key, (freqs, phase_map, mag_map)) in zip(axes, maps.items()):
         keep = freqs <= f_max
         phase_plot = phase_map[:, keep].T
         mag_plot = mag_map[:, keep].T
@@ -160,8 +170,8 @@ def plot_spanwise_phase_map(y: np.ndarray, t: np.ndarray,
 
         pcm = ax.pcolormesh(y, freqs[keep], phase_plot, shading="auto",
                             cmap="twilight", vmin=-np.pi, vmax=np.pi)
-        for h in range(1, n_harmonics + 1):
-            ax.axhline(h * f_forcing, color="lime", ls="--", lw=0.8)
+        _mark_harmonics(ax, f_forcing, n_harmonics, vertical=False,
+                        color="lime")
         ax.set_xlabel("spanwise station y [m]")
         ax.set_ylabel("frequency [Hz]")
         ax.set_title(f"{_label(labels, key)} phase")
@@ -174,18 +184,20 @@ def plot_spanwise_phase_map(y: np.ndarray, t: np.ndarray,
     return fig
 
 
-def plot_spectrogram(t: np.ndarray, signal: np.ndarray, f_forcing: float,
-                     n_harmonics: int, title: str,
-                     nperseg: int | None = None) -> Figure:
-    """Time-frequency spectrogram of a single signal (e.g. total force)."""
-    times, freqs, Sxx = compute_spectrogram(t, signal, nperseg)
+def plot_spectrogram(times: np.ndarray, freqs: np.ndarray, Sxx: np.ndarray,
+                     f_forcing: float, n_harmonics: int, title: str
+                     ) -> Figure:
+    """Time-frequency spectrogram of a single signal (e.g. total force).
+
+    ``(times, freqs, Sxx)`` as returned by
+    :func:`~viv_rom.spectral.core.compute_spectrogram`.
+    """
     keep = freqs <= (n_harmonics + 1) * f_forcing
 
     fig, ax = plt.subplots(figsize=(7, 4.5))
     pcm = ax.pcolormesh(times, freqs[keep], np.log10(Sxx[keep, :] + 1e-30),
                         shading="auto", cmap="magma")
-    for h in range(1, n_harmonics + 1):
-        ax.axhline(h * f_forcing, color="cyan", ls="--", lw=0.8)
+    _mark_harmonics(ax, f_forcing, n_harmonics, vertical=False, color="cyan")
     ax.set_xlabel("time [s]")
     ax.set_ylabel("frequency [Hz]")
     ax.set_title(title)

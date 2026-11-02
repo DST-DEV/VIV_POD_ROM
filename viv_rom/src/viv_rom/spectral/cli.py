@@ -38,7 +38,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
                         help="forcing harmonics to mark")
     parser.add_argument("--nperseg", type=int, default=d.nperseg,
                         help="Welch segment length (default: full record)")
-    parser.add_argument("--noverlap", type=int, default=d.nperseg,
+    parser.add_argument("--noverlap", type=int, default=d.noverlap,
                         help="Welch segment overlap length (default: half of "
                         "nperseg)")
     parser.add_argument("--spectrogram-nperseg", type=int,

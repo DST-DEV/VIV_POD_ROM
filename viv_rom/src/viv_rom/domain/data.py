@@ -27,3 +27,33 @@ class ForceFieldFile:
     inclination: float = field(doc="Inclination angle of the blade [deg]")
     wind_speed: float = field(doc="Mean wind speed [m/s]")
     data: ForceFieldData = field(repr=False, compare=True)
+
+
+class ForceFileView:
+    """Read-only views of the force field of ``self.force_file``.
+
+    A mixin for every object that is built from one simulation (prepared
+    snapshots and the results computed from them), so that all of them offer
+    the same ``y``, ``t``, ``Fx`` and ``Fz`` without repeating them.
+    """
+    force_file: ForceFieldFile
+
+    @property
+    def y(self) -> np.ndarray:
+        """Spanwise section positions [m]."""
+        return self.force_file.data.y
+
+    @property
+    def t(self) -> np.ndarray:
+        """Time [s]."""
+        return self.force_file.data.t
+
+    @property
+    def Fx(self) -> np.ndarray:
+        """Edgewise sectional force, shape ``(n_sections, n_steps)``."""
+        return self.force_file.data.Fx
+
+    @property
+    def Fz(self) -> np.ndarray:
+        """Flapwise sectional force, shape ``(n_sections, n_steps)``."""
+        return self.force_file.data.Fz

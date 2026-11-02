@@ -204,6 +204,17 @@ def dominant_peaks(freqs: np.ndarray, psd: np.ndarray, n_peaks: int = 3,
     return f[idx[order]], p[idx[order]]
 
 
+def peak_frequency(signal: np.ndarray, dt: float, nperseg: int | None = None,
+                   noverlap: int | None = None) -> float:
+    """Frequency [Hz] of the strongest PSD peak of a single signal.
+
+    The Welch PSD of :func:`compute_psd` (same ``nperseg`` / ``noverlap``)
+    followed by :func:`dominant_peaks`.
+    """
+    freqs, psd = compute_psd(signal, dt, nperseg, noverlap)
+    return float(dominant_peaks(freqs, psd, n_peaks=1)[0][0])
+
+
 def integrate_over_span(y: np.ndarray, field: np.ndarray) -> np.ndarray:
     """Span-integrated force time history (composite trapezoidal rule).
 

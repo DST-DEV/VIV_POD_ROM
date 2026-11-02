@@ -44,6 +44,7 @@ from viv_rom.domain.blade import BladeGeometry, load_blade_geometry
 from viv_rom.domain.inflow import (InflowConvention, normal_speed_factor,
                                    spanwise_speed_factor, wrap_angle)
 from viv_rom.domain.motion import ForcedMotion
+from viv_rom.registry import Registry
 
 
 @runtime_checkable
@@ -78,7 +79,7 @@ def transform_forces(frame: ForceFrame, y, Fx, Fz, t=None
 # ---------------------------------------------------------------------------
 # Selection by name
 # ---------------------------------------------------------------------------
-_REGISTRY: dict[str, Callable[..., ForceFrame]] = {}
+_FRAMES: Registry[Callable[..., ForceFrame]] = Registry("frame")
 
 
 def register_frame(name: str):
@@ -90,16 +91,11 @@ def register_frame(name: str):
     ``f_forcing``). Factories ignore what they do not
     need (``lambda motion, **_: ...``).
     """
-    def decorator(factory):
-        if name in _REGISTRY:
-            raise ValueError(f"Frame {name!r} is already registered.")
-        _REGISTRY[name] = factory
-        return factory
-    return decorator
+    return _FRAMES.register(name)
 
 
 def available_frames() -> tuple[str, ...]:
-    return tuple(_REGISTRY)
+    return _FRAMES.names()
 
 
 def make_frame(name: str, motion: ForcedMotion, **context) -> ForceFrame:
@@ -109,12 +105,7 @@ def make_frame(name: str, motion: ForcedMotion, **context) -> ForceFrame:
     ``wind_speed`` [m/s], ``amplitude``, ``f_forcing`` [Hz]) is handed to
     the factory; frames that do not depend on it ignore it.
     """
-    try:
-        factory = _REGISTRY[name]
-    except KeyError:
-        raise ValueError(f"Unknown frame {name!r} "
-                         f"(use one of {available_frames()}).") from None
-    return factory(motion, **context)
+    return _FRAMES.get(name)(motion, **context)
 
 
 # ---------------------------------------------------------------------------

@@ -1,9 +1,16 @@
 """Loading of CFD force fields for a configured case."""
 from __future__ import annotations
 
+from typing import Callable
+
 from viv_rom.config import CaseConfig
 from viv_rom.domain.data import ForceFieldFile
 from viv_rom.io.cfd.cfd_reader import HyReader
+
+#: Reads the force field selected by the config of a method (any
+#: :class:`CaseConfig`). Raises ``FileNotFoundError`` if there is none.
+#: Every ``analyse`` / ``run`` takes one (default :func:`load_case`).
+CaseLoader = Callable[[CaseConfig], ForceFieldFile]
 
 
 def load_case(config: CaseConfig, wind_speed: int | None = None

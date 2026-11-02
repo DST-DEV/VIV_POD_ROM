@@ -55,7 +55,7 @@ speed that runs.
     cfg = SpectralConfig.from_case("a01_p85_i50", wind_speed=12,
                                    data_dir="data/archive_1D")
     res = spectral_analyse(cfg)          # numbers only: no plotting, no files
-    res.station_peaks["fx"], res.sweep.f_dom
+    res.station_peaks["fpar"], res.sweep.f_dom
     write_figures(res, cfg, "results/u12")   # optional
 
 `analyse` never plots or writes files; `write_figures` and `run` do.
@@ -352,7 +352,7 @@ summary writer (`viv_rom/registry.py`, `figures.py`, `reporting.py`), the
   `D = c |sin(alpha)|`, the chord projected normal to the flow (the
   cross-flow width, from the inflow frame and the windIO blade), and `U`
   the *nominal* wind speed (not reduced by the inclination). `St` is the
-  range 0.11-0.16 that Pellegrino & Meskell (2013) found for the NREL S809
+  range 0.11-0.13 that Pellegrino & Meskell (2013) found for the NREL S809
   in 2D at high angles of attack: a rough guide here, since other airfoils
   and 3D flow are involved. The result is a band `[f_low, f_high]` per
   station. Lock-in may occur for `f_vs / f_n` of about 0.8-1.1 (amplitude
@@ -371,6 +371,45 @@ summary writer (`viv_rom/registry.py`, `figures.py`, `reporting.py`), the
 Results: `result.forcing_response` (`.amplitude`, `.phase`, `.explained`) and
 `result.cycle_energy` (`.energy`, `.total`, `.station_stats`, `.total_stats`).
 `motion` and `motion_amplitude` are now part of the shared `CaseConfig`.
+
+## Extending the spectral analysis
+
+`viv_rom.spectral` is layered like `viv_rom.pod` (each module depends only on
+the ones before it): the numerics (`core`, `forcing_response`,
+`cycle_energy`, `shedding`, `sweep`) -> `config` -> `snapshots` (a simulation
+in the chosen force frame) -> `results` -> `analysis` (`analyse_snapshots`:
+station peaks + the optional analyses) -> `report`, `plotting` (draws what it
+is given, estimates nothing) -> `figures` (catalogue) -> `pipeline`
+(sequencing only). Every way to add a variant leaves the existing code
+untouched:
+
+* a *figure* is a function `FigureContext -> Figure` registered with
+  `@register_figure("08_name", when=lambda ctx: ...)`
+  (`viv_rom.spectral.figures`). It makes the spectral estimates it shows with
+  `viv_rom.spectral.core` and hands them to a drawing function of `plotting`.
+  A figure per component of the run (the spectrograms) is a *series*:
+  `@register_series("03_name")` on a function that yields
+  `(file name, figure)` pairs;
+* a *force frame* is registered with `register_frame` in
+  `viv_rom/domain/frames.py` and is then accepted by `SpectralConfig(frame=)`
+  and offered by `--frame`;
+* a *section of the text report* is a function in
+  `viv_rom/spectral/report.py` from the result to lines of text;
+* the *data source* is a `loader(SpectralConfig) -> ForceFieldFile` passed to
+  `analyse` or `run` (default: read the `.1HY` files). The wind-speed sweep
+  reads the other wind speeds through the same loader, so the pipeline also
+  runs on in-memory data;
+* the *analyses* of `analyse_snapshots` are chosen with
+  `AnalysisOptions(sweep=..., response=..., cycle_energy=..., shedding=...)`
+  (`None` switches one off) rather than through the whole `SpectralConfig`;
+  `frequency_sweep` itself only needs functions that supply the force field
+  and the frame of a wind speed.
+
+Shared with `viv_rom.pod` and `viv_rom.gpod`: the `Registry` (also behind the
+frames), the figure catalogue, the summary writer and the record log
+(`viv_rom/registry.py`, `figures.py`, `reporting.py`), the `CaseLoader` type
+(`viv_rom/loading.py`) and the `y`, `t`, `Fx`, `Fz` views of a simulation
+(`ForceFileView` in `viv_rom/domain/data.py`).
 
 ## Spectral POD (SPOD)
 
@@ -437,7 +476,8 @@ SPOD mode, whereas the real POD of the same data needs several.
                 figures pipeline cli
       gpod/     pooling config snapshots core results diagnostics analysis
                 report plotting figures pipeline cli
-      spectral/ config core forcing_response cycle_energy shedding plotting sweep
+      spectral/ core forcing_response cycle_energy shedding sweep
+                config snapshots results analysis report plotting figures
                 pipeline cli
       spod/     config weights blocks core locking injection analysis plotting
                 pipeline cli
