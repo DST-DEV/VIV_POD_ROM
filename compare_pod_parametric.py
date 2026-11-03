@@ -26,31 +26,50 @@ class CharacteristicLength(Enum):
     PROJECTED_CHORD = "Chord projected with pitch and twist angle"
 
 
+# Define diverging colormap (only used if CENTER_CONTOURS_AT_ZERO = True)
+colors = [
+    "#05bdfa",  # light blue
+    "#055be4",  # vibrant blue
+    "#0c17bd",  # deep vibrant blue
+    "#200677",  # deep blue
+    "#000000",  # black at zero
+    "#7f0000",  # dark red
+    "#d94801",  # orange-red
+    "#fca50a",  # orange
+    "#fafda1",  # inferno-like yellow
+]
+
+cmap_diverging = mpl.colors.LinearSegmentedColormap.from_list(
+    "blue_black_inferno", colors, N=256)
+
 # =============================================================================
 # User configuration
 # =============================================================================
-DATA_DIR = Path("./data/archive_1D")  # folder containing the *.1HY files
+# DATA_DIR = Path("./data/archive_1D")  # folder containing the *.1HY files
+DATA_DIR = Path("./data/p85i50_a1p00_usweep")  # folder containing the *.1HY files
 LOAD_RES = True  # Whether to load results from previous analysis (if
 # False, the pod is rerun for all wind speeds)
 
 PITCH = 85
 INCLINATION = 50
 AMPLITUDE = 1  # Forced motion amplitude factor
-WIND_SPEEDS = list(range(6, 23))  # free-stream wind speed [m/s] to analyse (6-22)
+# WIND_SPEEDS = list(range(6, 23))  # free-stream wind speed [m/s] to analyse (6-22)
+WIND_SPEEDS = list(range(8, 23))  # free-stream wind speed [m/s] to analyse (8-22)
 FIELD = "combined"
 NORMALIZER = "dynamic_pressure"
 
 R_ROOT = 2.8  # [m] Blade root diameter
-F_FORCING = .624  # [Hz] Forcing frequency (= first edgewise natural frequency)
+# F_FORCING = .624  # [Hz] Forcing frequency (= first edgewise natural frequency)
+F_FORCING = .67  # [Hz] Forcing frequency (= first edgewise natural frequency)
 
-ABSCISSA_COORD = AbcissaType.RED_VEL
+ABSCISSA_COORD = AbcissaType.SPAN_POS
 RED_VEL_AXIS_MAX = 50  # Upper axis limit for reduced velocity abscissa
 CHAR_LENGTH = CharacteristicLength.PROJECTED_CHORD
 CMAP = "magma"
 
 case = f"a{AMPLITUDE:02d}_p{PITCH:02d}_i{INCLINATION:02d}"
-OUTPUT_DIR = Path("./results") / case / "wind_sweep" / "pod"
-OUTPUT_DIR.mkdir(exist_ok=True)
+OUTPUT_DIR = Path(__file__).parent / "results" / case / "wind_sweep" / "pod"
+OUTPUT_DIR.mkdir(exist_ok=True, parents=True)
 
 
 # =============================================================================
@@ -251,7 +270,9 @@ def plot_sectional_energy_pcolormesh(
 
     fig, ax = plt.subplots(figsize=(7, 4))
 
-    pcm = ax.pcolormesh(X, Y, Z, shading="auto", cmap=CMAP)
+    norm = mpl.colors.TwoSlopeNorm(vcenter=0)
+    pcm = ax.pcolormesh(X, Y, Z, shading="auto", cmap=cmap_diverging,
+                        norm=norm)
 
     if ABSCISSA_COORD is AbcissaType.RED_VEL:
         ax.set_xlim([0, RED_VEL_AXIS_MAX])

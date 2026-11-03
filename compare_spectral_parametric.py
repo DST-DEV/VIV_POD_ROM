@@ -37,19 +37,22 @@ class SheddingPlotMode(Enum):
 # =============================================================================
 # User configuration
 # =============================================================================
-DATA_DIR = Path("./data/archive_1D")  # folder containing the *.1HY files
+# DATA_DIR = Path("./data/archive_1D")  # folder containing the *.1HY files
+DATA_DIR = Path("./data/p85i50_a1p00_usweep")  # folder containing the *.1HY files
 LOAD_RES = True  # Whether to load results from previous analysis (if
 # False, the spectral analysis is rerun for all wind speeds)
 
 PITCH = 85
 INCLINATION = 50
 AMPLITUDE = 1  # Forced motion amplitude factor
-WIND_SPEEDS = list(range(6, 23))  # free-stream wind speed [m/s] to analyse (6-22)
+# WIND_SPEEDS = list(range(6, 23))  # free-stream wind speed [m/s] to analyse (6-22)
+WIND_SPEEDS = list(range(8, 23))  # free-stream wind speed [m/s] to analyse (6-22)
 FIELD = "both"
 FRAME = "motion"
 
 R_ROOT = 2.8  # [m] Blade root diameter
-F_FORCING = .624  # [Hz] Forcing frequency (= first edgewise natural frequency)
+# F_FORCING = .624  # [Hz] Forcing frequency (= first edgewise natural frequency)
+F_FORCING = .67  # [Hz] Forcing frequency (= first edgewise natural frequency)
 
 NORMALIZE_WIND_SPEED = True
 UNWRAP_PHASE = False
@@ -60,8 +63,9 @@ SHEDDING_PLOT_MODE = SheddingPlotMode.MEAN_REL_DIFF
 CMAP = "magma"
 
 case = f"a{AMPLITUDE:02d}_p{PITCH:02d}_i{INCLINATION:02d}"
-OUTPUT_DIR = Path("./results") / case / "wind_sweep"
-OUTPUT_DIR.mkdir(exist_ok=True)
+OUTPUT_DIR = Path(__file__).parent / "results" / case / "wind_sweep" \
+    / "spectral"
+OUTPUT_DIR.mkdir(exist_ok=True, parents=True)
 
 # =============================================================================
 # Run spectral analysis
@@ -264,11 +268,9 @@ if UNWRAP_PHASE:
 else:
     fig_force_response_name += "_wrapped"
 
-fig_force_response.savefig(OUTPUT_DIR / "spectral"
-                           / (fig_force_response_name + ".png"),
+fig_force_response.savefig(OUTPUT_DIR / (fig_force_response_name + ".png"),
                            dpi=150)
-fig_force_response.savefig(OUTPUT_DIR / "spectral"
-                           / (fig_force_response_name + ".svg"))
+fig_force_response.savefig(OUTPUT_DIR / (fig_force_response_name + ".svg"))
 
 
 # =============================================================================
@@ -342,9 +344,9 @@ fig_shedding = plot_shedding_frequency(sheddings=sheddings)
 
 fig_shedding_name = "shedding_frequency_" + ABSCISSA_COORD.name.lower()
 
-fig_shedding.savefig(OUTPUT_DIR / "spectral" / (fig_shedding_name + ".png"),
+fig_shedding.savefig(OUTPUT_DIR / (fig_shedding_name + ".png"),
                      dpi=150)
-fig_shedding.savefig(OUTPUT_DIR / "spectral" / (fig_shedding_name + ".svg"))
+fig_shedding.savefig(OUTPUT_DIR / (fig_shedding_name + ".svg"))
 
 
 def plot_shedding_frequency_mesh(sheddings: dict[int, SheddingFrequencies],
@@ -435,11 +437,9 @@ fig_shedding_mesh = plot_shedding_frequency_mesh(sheddings=sheddings)
 fig_shedding_mesh_name = "shedding_frequency_mesh_" \
     + ABSCISSA_COORD.name.lower()
 
-fig_shedding_mesh.savefig(OUTPUT_DIR / "spectral"
-                          / (fig_shedding_mesh_name + ".png"),
+fig_shedding_mesh.savefig(OUTPUT_DIR / (fig_shedding_mesh_name + ".png"),
                           dpi=150)
-fig_shedding_mesh.savefig(OUTPUT_DIR / "spectral"
-                          / (fig_shedding_mesh_name + ".svg"))
+fig_shedding_mesh.savefig(OUTPUT_DIR / (fig_shedding_mesh_name + ".svg"))
 
 # =============================================================================
 # Additional plots

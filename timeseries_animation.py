@@ -59,13 +59,15 @@ cmap_diverging = mpl.colors.LinearSegmentedColormap.from_list(
 # =============================================================================
 # User config
 # =============================================================================
-DATA_DIR = Path("./data/archive_1D")  # folder containing the *.1HY files
+# DATA_DIR = Path("./data/archive_1D")  # folder containing the *.1HY files
+DATA_DIR = Path("./data/p85i50_a1p00_usweep")  # folder containing the *.1HY files
 N_SKIP = 200
 
 # Add one Case per line to be shown in each axis
-F_FORCING = .624  # [Hz]
+# F_FORCING = .624  # [Hz]
+F_FORCING = .67  # [Hz]
 CASES = [
-    Case(pitch=85, inclination=50, wind_speed=6, amplitude=1,
+    Case(pitch=85, inclination=50, wind_speed=8, amplitude=1,
          f_forcing=F_FORCING),
     Case(pitch=85, inclination=50, wind_speed=10, amplitude=1,
          f_forcing=F_FORCING),
