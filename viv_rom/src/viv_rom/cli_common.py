@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Callable
 
 from viv_rom.config import CaseConfig, parse_case
+from viv_rom.io.cfd.cfd_reader import available_file_patterns
 
 
 def add_case_arguments(parser: argparse.ArgumentParser) -> None:
@@ -22,6 +23,10 @@ def add_case_arguments(parser: argparse.ArgumentParser) -> None:
                              "(default: %(default)s)")
     parser.add_argument("-u", "--wind-speed", type=int, default=d.wind_speed,
                         help="wind speed [m/s] (default: %(default)s)")
+    parser.add_argument("-fp", "--file-pattern", type=str,
+                        choices=available_file_patterns(),
+                        default=d.file_pattern,
+                        help="File naming pattern (default: %(default)s)")
     parser.add_argument("--n-skip", type=int, default=d.n_skip,
                         help="initial-transient rows to drop "
                              "(default: %(default)s)")
@@ -73,6 +78,7 @@ def export_kwargs(args: argparse.Namespace) -> dict:
 def case_kwargs(args: argparse.Namespace) -> dict:
     """:class:`CaseConfig` keyword arguments from parsed CLI arguments."""
     return {**parse_case(args.case), "data_dir": args.data_dir,
+            "file_pattern": args.file_pattern,
             "wind_speed": args.wind_speed, "n_skip": args.n_skip,
             "n_last": args.n_last, "f_forcing": args.f_forcing,
             "blade_file": args.blade_file}

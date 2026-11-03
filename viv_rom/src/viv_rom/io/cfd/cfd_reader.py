@@ -3,11 +3,8 @@
 This module provides the :class:`HyReader` class for loading sectional force
 data from ``.1HY`` files corresponding to a given set of simulation parameters.
 
-The reader assumes that force field files follow the naming convention
-
-    ``a{amp:02d}_p{pitch:02d}_i{incl:02d}_u{speed:02d}.HY``
-
-where ``amp``, ``pitch``, ``incl``, and ``speed`` denote the forced motion
+The reader gets passed a naming convention upon instantiation containing
+``amp``, ``pitch``, ``incl``, and ``speed`` which denote the forced motion
 oscillation amplitude, pitch angle, inclination angle, and wind speed,
 respectively.
 
@@ -23,10 +20,19 @@ import numpy as np
 from viv_rom.domain.data import ForceFieldFile, ForceFieldData
 
 
-class HyReader:
-    FILE_PATTERN = "a{amp:02d}_p{pitch:02d}_i{incl:02d}_u{speed:d}"
+FILE_PATTERN_APIU = "a{amp:02g}_p{pitch:02g}_i{incl:02g}_u{speed:g}"
+FILE_PATTERN_PIAU = "p{pitch:.2f}i{incl:02.2f}a{amp:1.2f}u{speed:.2f}"
 
-    def __init__(self, data_dir):
+FILE_PATTERNS = {"apiu": FILE_PATTERN_APIU,
+                 "piau": FILE_PATTERN_PIAU}
+
+
+def available_file_patterns():
+    return list(FILE_PATTERNS.keys())
+
+
+class HyReader:
+    def __init__(self, data_dir: Path, file_pattern: str = FILE_PATTERN_PIAU):
         """Initialize a ``.1HY`` file reader.
 
         Parameters
@@ -51,7 +57,16 @@ class HyReader:
         if not data_dir.is_dir():
             raise OSError("Data directory does not exist.")
 
-        self.data_dir = Path(data_dir)
+        self._data_dir = Path(data_dir)
+        self._file_pattern = file_pattern
+
+    @property
+    def data_dir(self):
+        return self._data_dir
+
+    @property
+    def file_pattern(self):
+        return self._file_pattern
 
     def retrieve_force_field(self, amplitude: float, pitch: float,
                              inclination: float, wind_speed: float,
@@ -87,7 +102,7 @@ class HyReader:
             metadata (amplitude, pitch, inclination, and wind speed), and the
             associated :class:`ForceFieldData`.
         """
-        file_name = self.FILE_PATTERN.format(amp=amplitude, pitch=pitch,
+        file_name = self.file_pattern.format(amp=amplitude, pitch=pitch,
                                              incl=inclination,
                                              speed=wind_speed)
 

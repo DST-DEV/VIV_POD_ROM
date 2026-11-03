@@ -5,7 +5,7 @@ from typing import Callable
 
 from viv_rom.config import CaseConfig
 from viv_rom.domain.data import ForceFieldFile
-from viv_rom.io.cfd.cfd_reader import HyReader
+from viv_rom.io.cfd.cfd_reader import HyReader, FILE_PATTERNS
 
 #: Reads the force field selected by the config of a method (any
 #: :class:`CaseConfig`). Raises ``FileNotFoundError`` if there is none.
@@ -29,7 +29,8 @@ def load_case(config: CaseConfig, wind_speed: int | None = None
     FileNotFoundError
         If the file for the requested parameters does not exist.
     """
-    reader = HyReader(config.data_dir)
+    reader = HyReader(data_dir=config.data_dir,
+                      file_pattern=FILE_PATTERNS[config.file_pattern])
     return reader.retrieve_force_field(
         amplitude=config.amplitude, pitch=config.pitch,
         inclination=config.inclination,

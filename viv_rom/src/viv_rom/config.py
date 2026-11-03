@@ -8,7 +8,8 @@ from pathlib import Path
 from viv_rom.domain.blade import DEFAULT_BLADE_FILE
 from viv_rom.domain.motion import FIRST_EDGEWISE_MODE, ForcedMotion
 
-_CASE_RE = re.compile(r"^a(?P<amplitude>\d+)_p(?P<pitch>\d+)_i(?P<incl>\d+)$")
+_CASE_RE = re.compile(r"^a(?P<amplitude>\d+|\d+.\d+)_p(?P<pitch>\d+|\d+.\d+)"
+                      r"_i(?P<incl>\d+|\d+.\d+)$")
 
 
 def parse_case(case: str) -> dict[str, int]:
@@ -17,8 +18,8 @@ def parse_case(case: str) -> dict[str, int]:
     if m is None:
         raise ValueError(f"Invalid case code {case!r}; expected the form "
                          "'a01_p85_i50'.")
-    return {"amplitude": int(m["amplitude"]), "pitch": int(m["pitch"]),
-            "inclination": int(m["incl"])}
+    return {"amplitude": float(m["amplitude"]), "pitch": float(m["pitch"]),
+            "inclination": float(m["incl"])}
 
 
 @dataclass
@@ -34,8 +35,11 @@ class CaseConfig:
     amplitude, pitch, inclination : int
         Case parameters, as encoded in the file name (``a01_p85_i50`` ->
         1, 85, 50).
-    wind_speed : int
-        Free-stream wind speed [m/s] to analyse (6-22).
+    wind_speed : int | float
+        Free-stream wind speed [m/s] to analyse.
+    file_pattern : str
+        File pattern (naming scheme). See file_patterns of
+        :attr:`viv_rom.io.cfd.cfd_reader.FILE_PATTERNS`.
     n_skip : int
         Rows dropped as initial transient (200 rows is one full period).
     n_last : int or None
@@ -57,15 +61,16 @@ class CaseConfig:
         windIO ``.yaml`` description of the blade (chord, twist), used by
         the ``inflow`` frame. Default ``data/IEA_10MW/IEA-10-198-RWT.yaml``.
     """
-    data_dir: Path = Path("./data/archive_1D")
+    data_dir: Path = Path("./data/p85i50_a1p00_usweep")
     amplitude: int = 1
     pitch: int = 85
     inclination: int = 50
-    wind_speed: int = 10
-    n_skip: int = 400
+    wind_speed: int | float = 10.0
+    file_pattern: str = "piau"
+    n_skip: int = 0
     n_last: int | None = None
     y_root: float | None = 2.8
-    f_forcing: float = 0.624
+    f_forcing: float = 0.67
     motion: ForcedMotion = field(default=FIRST_EDGEWISE_MODE, repr=False)
     motion_amplitude: float | None = None
     blade_file: Path = DEFAULT_BLADE_FILE
@@ -86,10 +91,10 @@ class CaseConfig:
 
     @property
     def case(self) -> str:
-        return (f"a{self.amplitude:02d}_p{self.pitch:02d}"
-                f"_i{self.inclination:02d}")
+        return (f"a{self.amplitude:02g}_p{self.pitch:02g}"
+                f"_i{self.inclination:02g}")
 
     def output_dir_for(self, method: str) -> Path:
         """Default output folder: ``results/<case>_u<speed>/<method>``."""
-        return Path("results") / f"{self.case}" / f"u{self.wind_speed:02d}" \
-            / method
+        return Path("results") / f"{self.data_dir.stem}" / f"{self.case}" \
+            / f"u{self.wind_speed:02g}" / method
