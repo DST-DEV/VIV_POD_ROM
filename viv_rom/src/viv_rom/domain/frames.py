@@ -21,8 +21,8 @@ it (+90 deg in the (x, z) plane): the components along and normal to the
 local angle of attack. The shedding force that carries the Strouhal
 frequency is ``F_L``; the drag oscillates at twice that. The inflow direction
 follows from the pitch angle (fixed ``z_0`` inflow, root frame rotated by the
-pitch; see :mod:`viv_rom.domain.inflow`); the blade geometry (windIO file) gives the
-local angle of attack and projected width for a Strouhal analysis.
+pitch; see :mod:`viv_rom.domain.inflow`); the blade geometry (windIO file)
+gives the local angle of attack and projected width for a Strouhal analysis.
 
 :class:`RelativeInflowFrame` (``"rel_inflow"``) additionally accounts for the
 motion of the section: the air reaches a moving section with the *relative*
@@ -215,7 +215,6 @@ class InflowAlignedFrame:
 
     def transform(self, y, Fx, Fz):
         dx, dz = self.direction
-        dx, dz = dx[:, None], dz[:, None]
         return {"fdrag": Fx * dx - Fz * dz,
                 "flift": -Fx * dz - Fz * dx}
 
@@ -328,7 +327,8 @@ class RelativeInflowFrame:
 
     # Relative flow field
     def section_velocity(self, y, t) -> tuple[np.ndarray, np.ndarray]:
-        """Prescribed section velocity ``(v_x, v_z)``, ``(n_stations, n_t)``."""
+        """Prescribed section velocity ``(v_x, v_z)``, ``(n_stations, n_t)``.
+        """
         y, t = np.asarray(y, float), np.asarray(t, float)
         return (self.motion.velocity("x", y, t, self.amplitude, self.omega),
                 self.motion.velocity("z", y, t, self.amplitude, self.omega))
