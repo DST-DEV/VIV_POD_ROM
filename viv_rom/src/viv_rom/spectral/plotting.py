@@ -25,6 +25,7 @@ import numpy as np
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 
+from viv_rom.parameters import parameter_label
 from viv_rom.spectral.core import COMPONENT_LABELS
 from viv_rom.spectral.cycle_energy import CycleEnergy
 from viv_rom.spectral.forcing_response import ForcingResponse
@@ -202,20 +203,6 @@ def plot_spectrogram(times: np.ndarray, freqs: np.ndarray, Sxx: np.ndarray,
     ax.set_ylabel("frequency [Hz]")
     ax.set_title(title)
     fig.colorbar(pcm, ax=ax, label="log10(PSD)")
-    fig.tight_layout()
-    return fig
-
-
-def plot_frequency_sweep(U_arr: np.ndarray, f_dom: np.ndarray,
-                         f_forcing: float) -> Figure:
-    """Dominant response frequency vs. wind speed (lock-in diagram)."""
-    fig, ax = plt.subplots(figsize=(6.5, 4.5))
-    ax.plot(U_arr, f_dom, "o-", color="C0")
-    ax.axhline(f_forcing, color="r", ls="--", lw=1, label="forcing frequency")
-    ax.set_xlabel("wind speed U [m/s]")
-    ax.set_ylabel("dominant response frequency [Hz]")
-    ax.set_title("Frequency lock-in diagram")
-    ax.legend(fontsize=8)
     fig.tight_layout()
     return fig
 

@@ -10,7 +10,7 @@ Methods (one subpackage each):
 | `viv_rom.pod` | Proper orthogonal decomposition of the sectional-force distribution, plus a physical power cross-check |
 | `viv_rom.gpod` | Global POD: the snapshots of several simulations (one varying parameter) concatenated in time, one shared basis, leave-one-out validation |
 | `viv_rom.spod` | Spectral POD (Welch/Towne): SPOD modes per frequency, harmonic content, phase-locking to the forced motion, energy injection per mode |
-| `viv_rom.spectral` | Welch PSD per station, frequency-vs-span PSD / amplitude / phase maps, spectrogram, wind-speed sweep (lock-in diagram) |
+| `viv_rom.spectral` | Welch PSD per station, frequency-vs-span PSD / amplitude / phase maps, spectrogram, parameter sweep (lock-in diagram over wind speed, pitch or inclination) |
 
 ## Install
 
@@ -30,21 +30,46 @@ Shortcuts `viv-pod`, `viv-spectral` and `viv-spod`, and `python -m viv_rom.pod` 
 `python -m viv_rom.spectral` / `python -m viv_rom.spod`, run a single method. Figures go to
 `results/<case>/u<speed>/<method>` unless `-o` is given.
 
-### Wind-speed range
+### Parameter sweeps (wind speed, pitch angle or inclination angle)
 
-All methods accept `--u-start`, `--u-stop` and `--u-step` (default 1) to
-run the whole analysis for every speed `start, start+step, ... <= stop`
-(stop inclusive) instead of the single `-u`:
+All methods can run the whole analysis for several values of **one** parameter
+instead of the single case, while the other two stay fixed: the wind speed
+(`-u`), the pitch and the inclination (both from `--case`; the swept one is
+replaced). Only one parameter can be swept at a time (ranges of two parameters
+are refused). Select the sweep with a range of that parameter
+(`start, start+step, ... <= stop`, stop inclusive, step default 1) or with an
+explicit list:
 
-    viv pod      --case a01_p85_i50 --u-start 6 --u-stop 22 --u-step 2
-    viv spectral --case a01_p85_i50 --u-start 6 --u-stop 22 --u-step 2 -o results/sweep
+| parameter | range options | folder of one value |
+|---|---|---|
+| wind speed | `--u-start --u-stop --u-step` | `u10` |
+| pitch angle | `--pitch-start --pitch-stop --pitch-step` | `p85` |
+| inclination angle | `--incl-start --incl-stop --incl-step` | `i50` |
 
-Each speed writes to its own folder (`results/<case>/u<speed>/<method>`,
-or `<-o>/u<speed>` when `-o` is given). Speeds without a `.1HY` file are
-skipped and listed at the end; a failing speed is logged and the range
-continues (exit code 1). The spectral lock-in frequency sweep (`--u-sweep`)
-does not depend on `-u`, so inside a range it is done once, for the first
-speed that runs.
+    viv pod      --case a01_p85_i50 --u-start 6 --u-stop 22 --u-step 2             # wind speed
+    viv pod      --case a01_p85_i50 -u 10 --pitch-start 75 --pitch-stop 95 --pitch-step 5
+    viv spectral --case a01_p85_i50 -u 10 --incl-start 40 --incl-stop 60 --incl-step 5 -o results/incl
+    viv spod     --case a01_p85_i50 -u 10 --parameter pitch --values 75 80 90      # irregular list
+
+`--values` takes the values of `--parameter` (`wind_speed` if omitted) and
+replaces a range. Each value writes to its own folder: the default folder
+`results/<data>/<case>/u<speed>/<method>` already differs per pitch and
+inclination (they are part of the case code); with `-o DIR` the results go to
+`DIR/<folder of the value>` (`DIR/p80`, ...). Values without a `.1HY` file are
+skipped and listed at the end; a failing value is logged and the sweep
+continues (exit code 1).
+
+The spectral lock-in diagram (dominant frequency vs. the parameter) is a sweep
+of its own, done once for the first value that runs. It varies
+`--sweep-parameter` over `--sweep-values`; by default it follows the sweep of
+the run (a `--pitch-start ...` run gives the lock-in diagram over those pitch
+angles) and over wind speeds (`--u-sweep`, default 6 ... 22) if the run is not
+a sweep. A pitch or inclination sweep needs the values of the run's sweep or
+`--sweep-values`; without any, the lock-in sweep is skipped with a warning.
+
+    viv spectral --case a01_p85_i50 -u 10 --sweep-parameter pitch --sweep-values 75 80 85 90
+    viv spectral --case a01_p85_i50 --pitch-start 75 --pitch-stop 90 --pitch-step 5 \
+                 --sweep-parameter wind_speed --u-sweep 8 10 12   # lock-in over U, run over pitch
 
 ## Python
 
@@ -56,6 +81,13 @@ speed that runs.
                                    data_dir="data/archive_1D")
     res = spectral_analyse(cfg)          # numbers only: no plotting, no files
     res.station_peaks["fpar"], res.sweep.f_dom
+
+    # lock-in sweep over the pitch angle instead of the wind speed
+    cfg = SpectralConfig.from_case("a01_p85_i50", wind_speed=12,
+                                   data_dir="data/archive_1D",
+                                   sweep_parameter="pitch",
+                                   sweep_values=(75, 80, 85, 90))
+    spectral_analyse(cfg).sweep.values      # the pitch angles found
     write_figures(res, cfg, "results/u12")   # optional
 
 `analyse` never plots or writes files; `write_figures` and `run` do.
@@ -64,7 +96,7 @@ speed that runs.
 
 Every run also saves its result and configuration to one file in the output
 folder: `pod_results.npz`, `spectral_results.npz` or `spod_results.npz`
-(next to the figures, so one file per wind speed in a range).
+(next to the figures, so one file per value in a sweep).
 
     viv pod --case a01_p85_i50 -u 10 --no-export        # do not save
     viv pod --case a01_p85_i50 -u 10 --no-export-raw    # smaller file
@@ -134,7 +166,8 @@ tools (energy injection, harmonic phase).
 
     viv gpod --case a01_p85_i50 --u-start 6 --u-stop 22 --u-step 2 \
              --normalization dynamic_pressure work --centering case --loo
-    viv gpod --case a01_p85_i50 --parameter pitch --values 75 80 85 90
+    viv gpod --case a01_p85_i50 -u 10 --parameter pitch --values 75 80 85 90
+    viv gpod --case a01_p85_i50 -u 10 --incl-start 40 --incl-stop 60 --incl-step 5
 
     from viv_rom.gpod import GlobalPODConfig, analyse
     from viv_rom.pod import PODConfig
@@ -143,6 +176,8 @@ tools (energy injection, harmonic phase).
                                normalization=("dynamic_pressure", "work"))
     result = analyse(GlobalPODConfig(base=base, parameter="wind_speed",
                                      values=range(6, 23)))
+    # or pitch / inclination at fixed wind speed (base.wind_speed):
+    #     GlobalPODConfig(base=base, parameter="pitch", values=(75, 80, 85, 90))
     result.relative_error      # (n_cases, n_modes) error vs. modes kept
     result.mode_share          # share of each case's energy in each global mode
     result.case(12).energy     # EnergyInjection of the 12 m/s case, global modes
@@ -176,7 +211,11 @@ is assumed to be modelled separately; `global`: the training mean).
 `--loo-energy` adds the energy-injection analysis of the held-out cases
 (slow: one analysis per case; `--energy-max-modes N` limits its cost).
 
-Output in the output folder (`results/<case>/gpod_<parameter>` by default):
+The swept parameter is `wind_speed`, `pitch` or `inclination` (one at a
+time); the others come from `base` (`--case`, `-u`). Output in the output
+folder (`results/<case with XX>/gpod_<parameter>` by default, e.g.
+`results/a01_p85_iXX/u10/gpod_inclination`; the fixed wind speed is part of the
+path for a pitch or inclination sweep):
 `gpod_summary.txt`, `gpod_results.npz` (reload with `load_result`;
 `--no-export-raw` for a small file), `gpod_loo_results.npz` and
 `01_energy_spectrum`, `02_spatial_modes`, `03_reconstruction_error`
@@ -328,7 +367,8 @@ summary writer (`viv_rom/registry.py`, `figures.py`, `reporting.py`), the
   for the phase / energy analyses of the static frames. Frames are applied
   through `viv_rom.domain.frames.transform_forces(frame, y, Fx, Fz, t)`,
   which hands `t` only to frames with `time_dependent = True`; the
-  wind-speed sweep builds the frame for each speed.
+  lock-in sweep builds the frame for each value (the inflow frames depend on
+  pitch and inclination, the relative-inflow frame also on the wind speed).
 
 * **Force at the forcing frequency** (`spectral/forcing_response.py`,
   `--response-harmonics H`, `--no-forcing-response`). Joint least-squares
@@ -376,7 +416,7 @@ Results: `result.forcing_response` (`.amplitude`, `.phase`, `.explained`) and
 
 `viv_rom.spectral` is layered like `viv_rom.pod` (each module depends only on
 the ones before it): the numerics (`core`, `forcing_response`,
-`cycle_energy`, `shedding`, `sweep`) -> `config` -> `snapshots` (a simulation
+`cycle_energy`, `shedding`) -> `config` -> `snapshots` (a simulation
 in the chosen force frame) -> `results` -> `analysis` (`analyse_snapshots`:
 station peaks + the optional analyses) -> `report`, `plotting` (draws what it
 is given, estimates nothing) -> `figures` (catalogue) -> `pipeline`
@@ -396,14 +436,18 @@ untouched:
 * a *section of the text report* is a function in
   `viv_rom/spectral/report.py` from the result to lines of text;
 * the *data source* is a `loader(SpectralConfig) -> ForceFieldFile` passed to
-  `analyse` or `run` (default: read the `.1HY` files). The wind-speed sweep
-  reads the other wind speeds through the same loader, so the pipeline also
-  runs on in-memory data;
+  `analyse` or `run` (default: read the `.1HY` files). The lock-in sweep
+  reads the other values of the swept parameter (wind speed, pitch or
+  inclination) through the same loader, so the pipeline also runs on
+  in-memory data;
 * the *analyses* of `analyse_snapshots` are chosen with
   `AnalysisOptions(sweep=..., response=..., cycle_energy=..., shedding=...)`
   (`None` switches one off) rather than through the whole `SpectralConfig`;
   `frequency_sweep` itself only needs functions that supply the force field
-  and the frame of a wind speed.
+  and the frame of one value of the swept parameter. `SweepOptions` /
+  `SweepResult` carry the `parameter` (`wind_speed`, `pitch`, `inclination`)
+  and its `values`; results exported before the sweep could be any parameter
+  (`SweepResult.wind_speeds`) still load.
 
 Shared with `viv_rom.pod` and `viv_rom.gpod`: the `Registry` (also behind the
 frames), the figure catalogue, the summary writer and the record log
@@ -494,11 +538,16 @@ classes that moved (`SPODAnalysisResult`, `HarmonicContent`,
 * `CaseConfig` (`viv_rom/config.py`) holds what every method shares (case,
   wind speed, trimming, forcing frequency); `PODConfig` and `SpectralConfig`
   extend it.
+* The parameters that can be swept (wind speed, pitch, inclination: names,
+  axis labels, folder prefixes) are defined once in `viv_rom/parameters.py`;
+  a sweep varies exactly one of them. The CLI selection and the per-value runner
+  are `sweep_from_args` / `run_over_sweep` in `viv_rom/cli_common.py`.
 
 ## Layout
 
     viv_rom/
       config.py  loading.py  signal_utils.py    shared by all methods
+      parameters.py                              the sweepable parameters
       registry.py figures.py reporting.py        shared plumbing: named registry,
                                                  figure catalogue, summary writer
       cli.py  cli_common.py                      `viv <method>` umbrella CLI

@@ -12,7 +12,7 @@ _CASE_RE = re.compile(r"^a(?P<amplitude>\d+|\d+.\d+)_p(?P<pitch>\d+|\d+.\d+)"
                       r"_i(?P<incl>\d+|\d+.\d+)$")
 
 
-def parse_case(case: str) -> dict[str, int]:
+def parse_case(case: str) -> dict[str, float]:
     """Parse a case code such as ``"a01_p85_i50"`` into its parameters."""
     m = _CASE_RE.match(case)
     if m is None:
@@ -94,7 +94,19 @@ class CaseConfig:
         return (f"a{self.amplitude:02g}_p{self.pitch:02g}"
                 f"_i{self.inclination:02g}")
 
+    def masked_case(self, parameter: str | None) -> str:
+        """Case code with the swept ``parameter`` replaced by ``XX``.
+
+        ``"pitch"`` -> ``a01_pXX_i50``, ``"inclination"`` -> ``a01_p85_iXX``.
+        Wind speed is not part of the code, so ``"wind_speed"`` (or ``None``)
+        gives :attr:`case`.
+        """
+        pitch = "XX" if parameter == "pitch" else f"{self.pitch:02g}"
+        incl = ("XX" if parameter == "inclination"
+                else f"{self.inclination:02g}")
+        return f"a{self.amplitude:02g}_p{pitch}_i{incl}"
+
     def output_dir_for(self, method: str) -> Path:
         """Default output folder: ``results/<case>_u<speed>/<method>``."""
-        return Path("results") / f"{self.data_dir.stem}" / f"{self.case}" \
-            / f"u{self.wind_speed:02g}" / method
+        return Path("results") / f"{self.data_dir.stem}" \
+            / f"{self.case}_u{self.wind_speed:02g}" / method

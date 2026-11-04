@@ -7,7 +7,7 @@ from functools import partial
 
 from viv_rom.cli_common import (add_case_arguments, add_export_arguments,
                                 case_kwargs, export_kwargs,
-                                run_over_wind_speeds, setup_runtime)
+                                run_over_sweep, setup_runtime)
 from viv_rom.pod.normalization import available_normalizers
 from viv_rom.spod.config import SPODConfig
 from viv_rom.spod.weights import available_inner_products
@@ -97,7 +97,7 @@ def build_config(args: argparse.Namespace) -> SPODConfig:
 def run_from_args(args: argparse.Namespace) -> int:
     setup_runtime()
     from viv_rom.spod.pipeline import run  # heavy import, deferred
-    return run_over_wind_speeds(args, build_config,
+    return run_over_sweep(args, build_config,
                                 partial(run, **export_kwargs(args)))
 
 

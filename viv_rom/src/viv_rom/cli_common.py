@@ -5,12 +5,15 @@ Kept free of matplotlib and pipeline imports so ``viv --help`` stays fast.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import logging
 from pathlib import Path
 from typing import Callable
 
 from viv_rom.config import CaseConfig, parse_case
 from viv_rom.io.cfd.cfd_reader import available_file_patterns
+from viv_rom.parameters import (SWEEP_PARAMETERS, Sweep, sweep_parameter,
+                                value_range)
 
 
 def add_case_arguments(parser: argparse.ArgumentParser) -> None:
@@ -41,19 +44,49 @@ def add_case_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("-o", "--output-dir", type=Path, default=None,
                         help="figure output folder (default: "
                              "results/<case>/u<speed>/<method>); with a "
-                             "wind-speed range, one u<speed> subfolder "
-                             "per speed is created inside it")
-    sweep = parser.add_argument_group(
-        "wind-speed range",
-        "Run the analysis for every wind speed start, start+step, ... "
-        "<= stop instead of the single --wind-speed. Speeds without a "
-        "data file are skipped.")
-    sweep.add_argument("--u-start", type=int, default=None, metavar="U",
-                       help="first wind speed [m/s]")
-    sweep.add_argument("--u-stop", type=int, default=None, metavar="U",
-                       help="last wind speed [m/s], inclusive")
-    sweep.add_argument("--u-step", type=int, default=None, metavar="DU",
-                       help="wind-speed increment [m/s] (default: 1)")
+                             "parameter sweep, one subfolder per value "
+                             "(u10, p85, i50) is created inside it")
+    add_sweep_arguments(parser)
+
+
+def add_sweep_arguments(parser: argparse.ArgumentParser) -> None:
+    """Add the options that select a sweep of one parameter.
+
+    The sweep varies wind speed, pitch angle *or* inclination angle (never
+    two at once); the other two stay at the values of ``--case`` /
+    ``--wind-speed``. The values come from a range of one parameter or from
+    ``--values``.
+    """
+    g = parser.add_argument_group(
+        "parameter sweep",
+        "Run the analysis for several values of ONE parameter (wind speed, "
+        "pitch angle or inclination angle) instead of the single case. The "
+        "other two parameters stay at the value of --case / --wind-speed "
+        "(the swept one is replaced). Give a range, or --values. Values "
+        "without a data file are skipped.")
+    g.add_argument("--parameter", choices=SWEEP_PARAMETERS, default=None,
+                   help="the swept parameter. Inferred from the range given. "
+                        "Needed with --values (default there: wind_speed)")
+    g.add_argument("--values", type=int, nargs="+", default=None,
+                   metavar="V",
+                   help="values of the swept parameter (use instead of a "
+                        "range)")
+    for p in (sweep_parameter(name) for name in SWEEP_PARAMETERS):
+        names = [f"--{p.option}-{k}" for k in ("start", "stop", "step")]
+        if p.name == "inclination":     # --incl-start or --inclination-start
+            names = [[n, n.replace("--incl-", "--inclination-")]
+                     for n in names]
+        else:
+            names = [[n] for n in names]
+        g.add_argument(*names[0], dest=f"{p.option}_start", type=int,
+                       default=None, metavar="V",
+                       help=f"first {p.title} [{p.unit}]")
+        g.add_argument(*names[1], dest=f"{p.option}_stop", type=int,
+                       default=None, metavar="V",
+                       help=f"last {p.title} [{p.unit}], inclusive")
+        g.add_argument(*names[2], dest=f"{p.option}_step", type=int,
+                       default=None, metavar="DV",
+                       help=f"{p.title} increment [{p.unit}] (default: 1)")
 
 
 def add_export_arguments(parser: argparse.ArgumentParser) -> None:
@@ -92,93 +125,125 @@ def setup_runtime() -> None:
 
 
 # =============================================================================
-# Wind-speed range
+# Parameter sweep
 # =============================================================================
-def wind_speed_range(start: int, stop: int, step: int = 1) -> list[int]:
-    """Inclusive range ``start, start+step, ... <= stop`` (``step > 0``)."""
-    if step <= 0:
-        raise ValueError(f"Wind-speed step must be positive, got {step}.")
-    if stop < start:
-        raise ValueError(f"Wind-speed stop ({stop}) is below start "
-                         f"({start}).")
-    return list(range(start, stop + 1, step))
+def sweep_from_args(args: argparse.Namespace) -> Sweep | None:
+    """The sweep requested by the sweep options, or ``None`` for a single run.
 
+    A sweep is given either as a range of one parameter (``--u-start`` /
+    ``--u-stop`` / ``--u-step``, ``--pitch-...``, ``--incl-...``; start and
+    stop together, the step defaults to 1) or as ``--values`` (with
+    ``--parameter``; wind speed if omitted). Exactly one parameter may be
+    swept.
 
-def wind_speeds_from_args(args: argparse.Namespace) -> list[int] | None:
-    """Wind speeds requested by ``--u-start/--u-stop/--u-step``.
-
-    Returns ``None`` when no range was given (single-speed run). Start and
-    stop must come together; an omitted step defaults to 1 m/s.
+    Raises
+    ------
+    ValueError
+        For an incomplete or contradictory request, e.g. ranges of two
+        parameters.
     """
-    start, stop, step = args.u_start, args.u_stop, args.u_step
-    if start is None and stop is None:
-        if step is not None:
-            raise ValueError("--u-step needs --u-start and --u-stop.")
-        return None
-    if start is None or stop is None:
-        raise ValueError("--u-start and --u-stop must be given together.")
-    return wind_speed_range(start, stop, 1 if step is None else step)
+    ranges = {}
+    for name in SWEEP_PARAMETERS:
+        p = sweep_parameter(name)
+        given = tuple(getattr(args, f"{p.option}_{k}", None)
+                      for k in ("start", "stop", "step"))
+        if any(v is not None for v in given):
+            ranges[name] = given
+    values = getattr(args, "values", None)
+    parameter = getattr(args, "parameter", None)
+
+    if len(ranges) > 1:
+        raise ValueError(
+            "Only one parameter can be swept at a time, but ranges of "
+            f"{' and '.join(ranges)} were given.")
+    if ranges and values is not None:
+        raise ValueError("Give either --values or a range, not both.")
+
+    if ranges:
+        (name, (start, stop, step)), = ranges.items()
+        if parameter not in (None, name):
+            raise ValueError(f"--parameter {parameter} contradicts the "
+                             f"{name} range that was given.")
+        p = sweep_parameter(name)
+        flag = f"--{p.option}"
+        if start is None and stop is None:
+            raise ValueError(f"{flag}-step needs {flag}-start and "
+                             f"{flag}-stop.")
+        if start is None or stop is None:
+            raise ValueError(f"{flag}-start and {flag}-stop must be given "
+                             "together.")
+        return Sweep(name, tuple(value_range(name, start, stop,
+                                             1 if step is None else step)))
+    if values is not None:
+        return Sweep(parameter or "wind_speed", tuple(values))
+    if parameter is not None:
+        raise ValueError(f"--parameter {parameter} needs --values or a "
+                         "range of that parameter.")
+    return None
 
 
-def run_over_wind_speeds(args: argparse.Namespace,
-                         make_config: Callable[[argparse.Namespace], object],
-                         run: Callable[..., object],
-                         adapt: Callable[[object, bool], object] | None = None
-                         ) -> int:
-    """Run one method for a single wind speed or for a requested range.
+def run_over_sweep(args: argparse.Namespace,
+                   make_config: Callable[[argparse.Namespace], object],
+                   run: Callable[..., object],
+                   adapt: Callable[[object, bool], object] | None = None
+                   ) -> int:
+    """Run one method for a single case or for a requested sweep.
 
     Parameters
     ----------
     make_config : callable(args) -> config
-        Builds the method config from the parsed arguments (including
-        ``args.wind_speed``).
+        Builds the method config from the parsed arguments.
     run : callable(config, output_dir=...)
         The method pipeline's ``run``.
     adapt : callable(config, is_first) -> config, optional
-        Per-speed adjustment, e.g. to do speed-independent work only once.
+        Per-value adjustment, e.g. to do sweep-independent work only once.
 
-    Without a range this is exactly ``run(make_config(args), output_dir=
-    args.output_dir)``. With a range every speed gets its own config; with
-    ``-o DIR`` the results go to ``DIR/u<speed>``, otherwise to the
-    method's default folder of that speed. Speeds without a data file are
+    Without a sweep this is exactly ``run(make_config(args), output_dir=
+    args.output_dir)``. With a sweep, every value of the swept parameter
+    (wind speed, pitch or inclination) replaces that parameter in the config
+    and gets its own run; with ``-o DIR`` the results go to
+    ``DIR/<tag><value>`` (``u10``, ``p85``, ``i50``), otherwise to the
+    method's default folder of that case. Values without a data file are
     skipped and reported; other errors are logged, the sweep continues and
     the exit code is 1.
 
     Returns
     -------
     int
-        Process exit code: 0 on success, 1 if nothing ran or a speed failed.
+        Process exit code: 0 on success, 1 if nothing ran or a value failed.
     """
     log = logging.getLogger(__name__)
     try:
-        speeds = wind_speeds_from_args(args)
+        sweep = sweep_from_args(args)
     except ValueError as err:
         raise SystemExit(f"error: {err}") from None
-    if speeds is None:
+    if sweep is None:
         run(make_config(args), output_dir=args.output_dir)
         return 0
 
+    spec, base = sweep.spec, make_config(args)
+    log.info("%s sweep over %s", spec.title.capitalize(), list(sweep.values))
     done, missing, failed = [], [], []
-    for u in speeds:
-        log.info("\n%s\nWind speed %d m/s\n%s", "=" * 60, u, "=" * 60)
-        config = make_config(argparse.Namespace(**{**vars(args),
-                                                   "wind_speed": u}))
+    for value in sweep.values:
+        log.info("\n%s\n%s\n%s", "=" * 60, spec.describe(value), "=" * 60)
+        config = dataclasses.replace(base, **{sweep.parameter: value})
         if adapt is not None:
             config = adapt(config, not done)
         out = None if args.output_dir is None else \
-            Path(args.output_dir) / f"u{u:02d}"
+            Path(args.output_dir) / spec.tag_of(value)
         try:
             run(config, output_dir=out)
         except FileNotFoundError as err:
-            log.warning("Skipping u=%d m/s: %s", u, err)
-            missing.append(u)
+            log.warning("Skipping %s: %s", spec.describe(value), err)
+            missing.append(value)
         except Exception:                      # keep the sweep going
-            log.exception("Analysis failed for u=%d m/s", u)
-            failed.append(u)
+            log.exception("Analysis failed for %s", spec.describe(value))
+            failed.append(value)
         else:
-            done.append(u)
+            done.append(value)
 
-    log.info("\nWind-speed range %s: completed %s", speeds, done or "none")
+    log.info("\n%s sweep %s: completed %s", spec.title.capitalize(),
+             list(sweep.values), done or "none")
     if missing:
         log.info("  no data file for %s", missing)
     if failed:

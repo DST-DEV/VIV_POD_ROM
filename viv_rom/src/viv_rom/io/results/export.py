@@ -323,7 +323,11 @@ class _Decoder:
         cls = _resolve(node["__dataclass__"])
         if not (isinstance(cls, type) and dataclasses.is_dataclass(cls)):
             raise ValueError(f"{node['__dataclass__']!r} is not a dataclass.")
-        values = {k: self.decode(v) for k, v in node["fields"].items()}
+        # A class that renamed a field lists the former names in
+        # ``_legacy_field_names`` ({old: new}), so older files still load.
+        renames = getattr(cls, "_legacy_field_names", {})
+        values = {renames.get(k, k): self.decode(v)
+                  for k, v in node["fields"].items()}
         init = {f.name for f in dataclasses.fields(cls) if f.init}
         obj = cls(**{k: v for k, v in values.items() if k in init})
         for name, value in values.items():     # fields excluded from __init__

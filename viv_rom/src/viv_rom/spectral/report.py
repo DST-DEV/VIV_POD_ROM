@@ -24,8 +24,6 @@ def summary_text(result: SpectralAnalysisResult, config: SpectralConfig
         lines += ["", *result.cycle_energy.summary_lines(result.station_idxs)]
     if result.shedding is not None:
         lines += ["", *result.shedding.summary_lines(result.station_idxs)]
-    if result.sweep is not None:
-        lines += ["", *_sweep_section(result, config)]
     return "\n".join(lines)
 
 
@@ -49,10 +47,3 @@ def _peaks_section(result: SpectralAnalysisResult, config: SpectralConfig
             lines.append(f"{key:>9} {st:9d} {result.y[st]:8.1f} "
                          f"{f_peak:12.4f} {f_peak / config.f_forcing:12.3f}")
     return lines
-
-
-def _sweep_section(result: SpectralAnalysisResult, config: SpectralConfig
-                   ) -> list[str]:
-    return [f"--- Frequency sweep over U for case '{config.case}' "
-            f"(field = '{config.effective_sweep_field}') ---",
-            *result.sweep.summary_lines(config.f_forcing)]

@@ -7,7 +7,7 @@ from functools import partial
 
 from viv_rom.cli_common import (add_case_arguments, add_export_arguments,
                                 case_kwargs, export_kwargs,
-                                run_over_wind_speeds, setup_runtime)
+                                run_over_sweep, setup_runtime)
 from viv_rom.domain.frames import available_frames
 from viv_rom.spectral.config import SpectralConfig, available_fields
 
@@ -62,17 +62,6 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--unwrap-phase", action="store_true",
                         help="whether phases should be unwrapped from the "
                         "(-pi, pi] window to show continous increase/decrease")
-    parser.add_argument("--no-sweep", action="store_true",
-                        help="skip the wind-speed sweep")
-    parser.add_argument("--u-sweep", type=int, nargs="+",
-                        default=list(d.u_sweep_list), metavar="U",
-                        help="wind speeds [m/s] for the sweep "
-                             "(default: 6 ... 22)")
-    parser.add_argument("--sweep-field",
-                        choices=available_fields()[:-1],
-                        default=d.sweep_field,
-                        help="component used for the sweep "
-                             "(default: first component of the frame)")
     parser.add_argument("--no-forcing-response", action="store_true",
                         help="skip amplitude/phase at the forcing frequency")
     parser.add_argument("--response-harmonics", type=int,
@@ -106,11 +95,8 @@ def build_config(args: argparse.Namespace) -> SpectralConfig:
         do_spanwise_amplitude_map=not args.no_amplitude_map,
         do_spanwise_phase_map=not args.no_phase_map,
         do_spectrogram=not args.no_spectrogram,
-        do_frequency_sweep=not args.no_sweep,
-        phase_mask_threshold_db=(None if args.no_phase_mask
-                                 else args.phase_mask_db),
         unwrap_phase=args.unwrap_phase,
-        u_sweep_list=tuple(args.u_sweep), sweep_field=args.sweep_field,
+
         do_forcing_response=not args.no_forcing_response,
         response_harmonics=args.response_harmonics,
         do_cycle_energy=not args.no_cycle_energy,
@@ -122,18 +108,11 @@ def build_config(args: argparse.Namespace) -> SpectralConfig:
 def run_from_args(args: argparse.Namespace) -> int:
     setup_runtime()
     from viv_rom.spectral.pipeline import run  # heavy import, deferred
-    # The --u-sweep frequency sweep does not depend on --wind-speed, so in a
-    # wind-speed range it is done once (for the first speed) only.
-    return run_over_wind_speeds(args, build_config,
-                                partial(run, **export_kwargs(args)),
-                                adapt=without_frequency_sweep)
-
-
-def without_frequency_sweep(config, is_first: bool):
-    """Adapter: keep a speed-independent sweep only for the first speed."""
-    if is_first or not getattr(config, "do_frequency_sweep", False):
-        return config
-    return dataclasses.replace(config, do_frequency_sweep=False)
+    # The lock-in sweep varies its own parameter and does not depend on the
+    # value of the run's sweep, so in a sweep it is done once (for the first
+    # value) only.
+    return run_over_sweep(args, build_config,
+                          partial(run, **export_kwargs(args)))
 
 
 def main(argv: list[str] | None = None) -> int:

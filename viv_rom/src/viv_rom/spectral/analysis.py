@@ -17,7 +17,7 @@ analysis off. The container returned lives in
 :mod:`~viv_rom.spectral.forcing_response`,
 :mod:`~viv_rom.spectral.cycle_energy` and :mod:`~viv_rom.spectral.shedding`;
 this module wires them to the snapshots. The only I/O is the sweep, which
-loads the other wind speeds through the ``loader``.
+loads the other values of the swept parameter through the ``loader``.
 """
 from __future__ import annotations
 
@@ -41,12 +41,11 @@ from viv_rom.spectral.shedding import (LOCK_IN_BAND, STROUHAL_RANGE,
                                        SheddingFrequencies,
                                        shedding_frequencies)
 from viv_rom.spectral.snapshots import Snapshots
-from viv_rom.spectral.sweep import SweepResult, frequency_sweep
 
 __all__ = ["AnalysisOptions", "CycleEnergyOptions", "ResponseOptions",
-           "SheddingOptions", "SpectralAnalysisResult", "SweepOptions",
+           "SheddingOptions", "SpectralAnalysisResult",
            "analyse_snapshots", "cycle_energy_of", "forcing_response_of",
-           "shedding_of", "station_peaks_of", "sweep_of"]
+           "shedding_of", "station_peaks_of"]
 
 logger = logging.getLogger(__name__)
 
@@ -54,16 +53,6 @@ logger = logging.getLogger(__name__)
 # =============================================================================
 # Options
 # =============================================================================
-@dataclass(frozen=True)
-class SweepOptions:
-    """Settings of the wind-speed sweep (see
-    :func:`~viv_rom.spectral.sweep.frequency_sweep`)."""
-    wind_speeds: tuple[int, ...]
-    field: str
-    nperseg: int | None = None
-    noverlap: int | None = None
-
-
 @dataclass(frozen=True)
 class ResponseOptions:
     """Settings of the force at the forcing frequency (see
@@ -96,12 +85,11 @@ class AnalysisOptions:
     ----------
     nperseg, noverlap : int, optional
         Welch settings of the station peaks.
-    sweep, response, cycle_energy, shedding
+    response, cycle_energy, shedding
         The optional analyses (``None``: skipped).
     """
     nperseg: int | None = None
     noverlap: int | None = None
-    sweep: SweepOptions | None = None
     response: ResponseOptions | None = None
     cycle_energy: CycleEnergyOptions | None = None
     shedding: SheddingOptions | None = None
@@ -111,11 +99,6 @@ class AnalysisOptions:
         """The analysis a run configuration asks for."""
         return cls(
             nperseg=config.nperseg, noverlap=config.noverlap,
-            sweep=SweepOptions(
-                wind_speeds=config.u_sweep_list,
-                field=config.effective_sweep_field, nperseg=config.nperseg,
-                noverlap=config.noverlap)
-            if config.do_frequency_sweep else None,
             response=ResponseOptions(
                 n_harmonics=config.response_harmonics,
                 unwrap_phase=config.unwrap_phase)
@@ -137,22 +120,6 @@ def station_peaks_of(snapshots: Snapshots, nperseg: int | None = None,
     return {key: np.array([peak_frequency(data[st, :], dt, nperseg, noverlap)
                            for st in snapshots.station_idxs])
             for key, data in snapshots.components.items()}
-
-
-def sweep_of(snapshots: Snapshots, options: SweepOptions,
-             loader: CaseLoader = load_case) -> SweepResult:
-    """Wind-speed sweep of the case of ``snapshots`` (same case, trimming and
-    frame, other wind speeds). ``loader`` supplies the other force fields."""
-    config = snapshots.config
-
-    def at(wind_speed: int) -> SpectralConfig:
-        return dataclasses.replace(config, wind_speed=wind_speed)
-
-    return frequency_sweep(
-        options.wind_speeds, load=lambda u: loader(at(u)),
-        frame_at=lambda u: at(u).frame_instance(),
-        component=options.field, nperseg=options.nperseg,
-        noverlap=options.noverlap)
 
 
 def forcing_response_of(snapshots: Snapshots, options: ResponseOptions
@@ -209,7 +176,8 @@ def analyse_snapshots(snapshots: Snapshots,
     """Analyse one simulation: the station peaks and the requested analyses.
 
     ``options`` default to those the config of ``snapshots`` asks for.
-    ``loader`` is only used by the sweep, to read the other wind speeds.
+    ``loader`` is only used by the sweep, to read the other values of the
+    swept parameter.
     """
     options = options or AnalysisOptions.from_config(snapshots.config)
     dt, n_periods = log_record(snapshots.y, snapshots.t,
@@ -217,9 +185,6 @@ def analyse_snapshots(snapshots: Snapshots,
 
     station_peaks = station_peaks_of(snapshots, options.nperseg,
                                      options.noverlap)
-    sweep = None
-    if options.sweep is not None:
-        sweep = sweep_of(snapshots, options.sweep, loader)
     response = None
     if options.response is not None:
         response = forcing_response_of(snapshots, options.response)
@@ -233,6 +198,6 @@ def analyse_snapshots(snapshots: Snapshots,
     return SpectralAnalysisResult(
         force_file=snapshots.force_file, dt=dt, n_periods=n_periods,
         station_idxs=list(snapshots.station_idxs),
-        station_peaks=station_peaks, frame=snapshots.frame, sweep=sweep,
+        station_peaks=station_peaks, frame=snapshots.frame,
         forcing_response=response, cycle_energy=cycle_energy,
         shedding=shedding)

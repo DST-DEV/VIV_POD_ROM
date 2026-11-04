@@ -214,15 +214,6 @@ def _spectrograms(ctx: FigureContext) -> Iterator[tuple[str, Figure]]:
                   f"{ctx.labels.get(key, key)}")
 
 
-@register_figure("04_frequency_sweep",
-                 when=lambda ctx: ctx.result.sweep is not None
-                 and len(ctx.result.sweep.wind_speeds) > 0)
-def _frequency_sweep(ctx: FigureContext) -> Figure:
-    sweep = ctx.result.sweep
-    return plotting.plot_frequency_sweep(sweep.wind_speeds, sweep.f_dom,
-                                         ctx.f_forcing)
-
-
 @register_figure("05_forcing_response",
                  when=lambda ctx: ctx.result.forcing_response is not None)
 def _forcing_response(ctx: FigureContext) -> Figure:

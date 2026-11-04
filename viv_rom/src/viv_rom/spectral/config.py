@@ -7,6 +7,7 @@ from viv_rom.config import CaseConfig
 from viv_rom.domain.frames import (ForceFrame,
                                    available_frames, make_frame)
 from viv_rom.domain.motion import FIRST_EDGEWISE_MODE
+from viv_rom.parameters import SWEEP_PARAMETERS
 from viv_rom.spectral.shedding import (LOCK_IN_BAND, STROUHAL_RANGE,
                                        validate_range)
 
@@ -61,8 +62,6 @@ class SpectralConfig(CaseConfig):
         Frequency-vs-span heatmaps of log10(PSD), peak amplitude and phase.
     do_spectrogram : bool
         Time-frequency spectrogram of the span-integrated force.
-    do_frequency_sweep : bool
-        Repeat the dominant-frequency analysis over ``u_sweep_list``.
     phase_mask_threshold_db : float or None
         Mask phase where the magnitude is more than this many dB below the
         panel's peak (phase is meaningless without spectral content).
@@ -70,11 +69,6 @@ class SpectralConfig(CaseConfig):
     unwrap_phase : bool
         If False (default), phases are wrapped to ``(-pi, pi]``.
         If True, return the continuous (unwrapped) phase.
-    u_sweep_list : tuple of int
-        Wind speeds [m/s] included in the sweep (missing files are skipped).
-    sweep_field : str or None
-        Component (a key of the frame) used for the frequency sweep.
-        ``None`` uses the frame's first component (``"fx"`` / ``"fpar"``).
     do_forcing_response : bool
         Amplitude and phase of the force at the forcing frequency (and
         harmonics) along the span.
@@ -103,11 +97,8 @@ class SpectralConfig(CaseConfig):
     do_spanwise_amplitude_map: bool = True
     do_spanwise_phase_map: bool = True
     do_spectrogram: bool = True
-    do_frequency_sweep: bool = True
     phase_mask_threshold_db: float | None = -30.0
     unwrap_phase: bool = False
-    u_sweep_list: tuple[int, ...] = tuple(range(6, 23))
-    sweep_field: str | None = None
     do_forcing_response: bool = True
     response_harmonics: int = 3
     do_cycle_energy: bool = True
@@ -122,17 +113,12 @@ class SpectralConfig(CaseConfig):
             raise ValueError(f"Unknown field option: {self.field!r} for the "
                              f"{self.frame_instance().name!r} frame "
                              f"(use one of {(*keys, 'both')}).")
-        if self.sweep_field is not None and self.sweep_field not in keys:
-            raise ValueError(f"Unknown sweep_field: {self.sweep_field!r} for "
-                             f"the {self.frame_instance().name!r} frame "
-                             f"(use one of {keys}).")
         if self.response_harmonics < 1:
             raise ValueError("response_harmonics must be >= 1.")
         self.strouhal_range = validate_range("strouhal_range",
                                              self.strouhal_range)
         self.lock_in_band = validate_range("lock_in_band", self.lock_in_band)
         self.stations = tuple(self.stations)
-        self.u_sweep_list = tuple(self.u_sweep_list)
 
     def frame_instance(self) -> ForceFrame:
         """The configured force frame as an object."""
@@ -144,11 +130,6 @@ class SpectralConfig(CaseConfig):
                               amplitude=self.effective_motion_amplitude,
                               f_forcing=self.f_forcing)
         return self.frame
-
-    @property
-    def effective_sweep_field(self) -> str:
-        return (self.sweep_field if self.sweep_field is not None
-                else next(iter(self.frame_instance().labels)))
 
     @property
     def default_output_dir(self):

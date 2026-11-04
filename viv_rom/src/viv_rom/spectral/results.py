@@ -17,7 +17,6 @@ from viv_rom.spectral.core import select_components
 from viv_rom.spectral.cycle_energy import CycleEnergy
 from viv_rom.spectral.forcing_response import ForcingResponse
 from viv_rom.spectral.shedding import SheddingFrequencies
-from viv_rom.spectral.sweep import SweepResult
 
 
 @dataclass(frozen=True, eq=False)
@@ -33,8 +32,6 @@ class SpectralAnalysisResult(ForceFileView):
         Indices of the selected stations for the analysis
     frame : ForceFrame
         Frame the forces were rotated into before analysis.
-    sweep : SweepResult or None
-        Wind-speed sweep, if requested.
     forcing_response : ForcingResponse or None
         Amplitude/phase of the force at the forcing frequency.
     cycle_energy : CycleEnergy or None
@@ -49,7 +46,6 @@ class SpectralAnalysisResult(ForceFileView):
     station_idxs: list[int]
     station_peaks: dict[str, np.ndarray]
     frame: ForceFrame
-    sweep: SweepResult | None = None
     forcing_response: ForcingResponse | None = None
     cycle_energy: CycleEnergy | None = None
     shedding: SheddingFrequencies | None = None

@@ -17,7 +17,7 @@ figure catalogue (and with them matplotlib) are loaded on first access of
 """
 from viv_rom.spectral.analysis import (AnalysisOptions, CycleEnergyOptions,
                                        ResponseOptions, SheddingOptions,
-                                       SweepOptions, analyse_snapshots)
+                                       analyse_snapshots)
 from viv_rom.spectral.config import SpectralConfig
 from viv_rom.spectral.core import (compute_psd, compute_spanwise_amplitude,
                                    compute_spanwise_phase,
@@ -35,20 +35,18 @@ from viv_rom.spectral.shedding import (SheddingFrequencies,
                                        shedding_frequencies)
 from viv_rom.spectral.snapshots import (CaseLoader, Snapshots,
                                         build_snapshots, station_indices)
-from viv_rom.spectral.sweep import SweepResult, frequency_sweep
 
 __all__ = ["SpectralConfig", "compute_psd", "compute_spanwise_psd",
            "compute_spanwise_phase", "compute_spanwise_amplitude",
            "compute_spectrogram",
            "dominant_peaks", "peak_frequency",
            "integrate_over_span",
-           "SweepResult", "frequency_sweep",
            "SheddingFrequencies", "shedding_frequencies",
            "ForcingResponse", "forcing_frequency_response",
            "CycleEnergy", "CycleStatistics", "cycle_energy_analysis",
            "cycle_statistics", "per_cycle_integral",
            "CaseLoader", "Snapshots", "build_snapshots", "station_indices",
-           "SpectralAnalysisResult", "AnalysisOptions", "SweepOptions",
+           "SpectralAnalysisResult", "AnalysisOptions",
            "ResponseOptions", "CycleEnergyOptions", "SheddingOptions",
            "analyse_snapshots",
            "analyse", "run", "write_figures", "FigureContext",

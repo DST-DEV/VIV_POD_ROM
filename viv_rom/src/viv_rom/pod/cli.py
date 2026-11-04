@@ -6,7 +6,7 @@ from functools import partial
 
 from viv_rom.cli_common import (add_case_arguments, add_export_arguments,
                                 case_kwargs, export_kwargs,
-                                run_over_wind_speeds, setup_runtime)
+                                run_over_sweep, setup_runtime)
 from viv_rom.pod.config import PODConfig
 from viv_rom.pod.energy_injection import (available_aggregators,
                                           available_references)
@@ -82,8 +82,8 @@ def build_config(args: argparse.Namespace) -> PODConfig:
 def run_from_args(args: argparse.Namespace) -> int:
     setup_runtime()
     from viv_rom.pod.pipeline import run  # heavy import, deferred
-    return run_over_wind_speeds(args, build_config,
-                                partial(run, **export_kwargs(args)))
+    return run_over_sweep(args, build_config,
+                          partial(run, **export_kwargs(args)))
 
 
 def main(argv: list[str] | None = None) -> int:

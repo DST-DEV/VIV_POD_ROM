@@ -1,4 +1,4 @@
-"""End-to-end spectral analysis of one CFD case (plus optional U sweep).
+"""End-to-end spectral analysis of one CFD case (plus optional lock-in sweep).
 
 Typical interactive use::
 
@@ -47,7 +47,8 @@ def analyse(config: SpectralConfig, loader: CaseLoader = load_case
     """Load a case, find the dominant frequency per station, run the sweep.
 
     ``loader`` supplies the force field of the case and, for the sweep, of
-    the other wind speeds (default: read the ``.1HY`` files).
+    the other values of the swept parameter (default: read the ``.1HY``
+    files).
     """
     logger.info("Loading case %s, u = %s m/s from %s ...", config.case,
                 config.wind_speed, config.data_dir)

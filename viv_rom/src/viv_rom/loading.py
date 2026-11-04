@@ -22,7 +22,7 @@ def load_case(config: CaseConfig, wind_speed: int | None = None
     config : CaseConfig
         Case selection and trimming (``n_skip``, ``n_last``).
     wind_speed : int, optional
-        Override ``config.wind_speed`` (used by wind-speed sweeps).
+        Override ``config.wind_speed``.
 
     Raises
     ------

@@ -2,16 +2,18 @@
 ``python -m viv_rom.gpod``.
 
 Accepts every option of ``viv pod`` (case, normalisation, energy and phase
-settings. They apply to each simulation of the sweep) plus the sweep and
-pooling options below.
+settings. They apply to each simulation of the sweep) plus the pooling options
+below. The sweep itself (wind speed, pitch or inclination; ``--parameter``,
+``--values`` or a range such as ``--pitch-start/--pitch-stop/--pitch-step``)
+is selected with the shared sweep options of ``viv pod``.
 """
 from __future__ import annotations
 
 import argparse
 
 from viv_rom.cli_common import (export_kwargs, setup_runtime,
-                                wind_speeds_from_args)
-from viv_rom.gpod.config import SWEEP_PARAMETERS, GlobalPODConfig
+                                sweep_from_args)
+from viv_rom.gpod.config import GlobalPODConfig
 from viv_rom.gpod.pooling import available_centerings, available_weightings
 from viv_rom.pod import cli as pod_cli
 
@@ -21,14 +23,10 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     d = GlobalPODConfig(values=(0, 1))  # only for the defaults
     g = parser.add_argument_group(
         "global POD",
-        "Pool one simulation per value of the varying parameter (all other "
-        "parameters from --case). For --parameter wind_speed the values "
-        "may also be given as --u-start/--u-stop/--u-step.")
-    g.add_argument("--parameter", choices=SWEEP_PARAMETERS,
-                   default=d.parameter,
-                   help="varying parameter (default: %(default)s)")
-    g.add_argument("--values", type=int, nargs="+", metavar="V",
-                   help="values of the parameter to pool")
+        "Pool one simulation per value of the swept parameter (wind speed, "
+        "pitch or inclination, set with the 'parameter sweep' options above "
+        "-- required; all other parameters come from --case / "
+        "--wind-speed).")
     g.add_argument("--centering", choices=available_centerings(),
                    default=d.centering,
                    help="mean removed before the SVD: each simulation's own "
@@ -84,21 +82,20 @@ def _parse_overrides(items: list[str]) -> dict[int, int]:
 
 
 def build_config(args: argparse.Namespace) -> GlobalPODConfig:
-    values = args.values
-    if values is None and args.parameter == "wind_speed":
-        try:
-            values = wind_speeds_from_args(args)
-        except ValueError as err:
-            raise SystemExit(f"error: {err}") from None
-    if values is None:
-        raise SystemExit("error: give the values to pool with --values"
-                         + (" or --u-start/--u-stop"
-                            if args.parameter == "wind_speed" else "")
-                         + ".")
+    try:
+        sweep = sweep_from_args(args)
+    except ValueError as err:
+        raise SystemExit(f"error: {err}") from None
+    if sweep is None:
+        raise SystemExit(
+            "error: give the simulations to pool: --parameter "
+            "{wind_speed,pitch,inclination} with --values, or a range "
+            "(--u-start/--u-stop, --pitch-start/--pitch-stop or "
+            "--incl-start/--incl-stop).")
     try:
         return GlobalPODConfig(
-            base=pod_cli.build_config(args), parameter=args.parameter,
-            values=tuple(values), centering=args.centering,
+            base=pod_cli.build_config(args), parameter=sweep.parameter,
+            values=sweep.values, centering=args.centering,
             weighting=args.weighting,
             whole_periods=not args.no_whole_periods,
             n_periods=args.n_periods,

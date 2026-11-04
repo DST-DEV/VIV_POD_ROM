@@ -6,18 +6,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from viv_rom.gpod.pooling import available_centerings, available_weightings
+from viv_rom.parameters import (PARAMETER_LABELS, SWEEP_PARAMETERS,  # noqa: F401
+                                parameter_label)
 from viv_rom.pod.config import PODConfig
-
-#: Parameters that can be swept, with the axis label of each.
-PARAMETER_LABELS = {"wind_speed": "Wind speed [m/s]",
-                    "pitch": "Pitch angle [deg]",
-                    "inclination": "Inclination angle [deg]"}
-SWEEP_PARAMETERS = tuple(PARAMETER_LABELS)
-
-
-def parameter_label(parameter: str) -> str:
-    """Axis label of a sweep parameter (the name itself if unknown)."""
-    return PARAMETER_LABELS.get(parameter, parameter)
 
 
 @dataclass
@@ -156,12 +147,18 @@ class GlobalPODConfig:
     @property
     def case_label(self) -> str:
         """Case code with the varying parameter masked, e.g. ``a01_p85_iXX``.
+
+        The wind speed is not part of the case code, so a wind-speed sweep
+        has the plain case code.
         """
-        b = self.base
-        p = "XX" if self.parameter == "pitch" else f"{b.pitch:02d}"
-        i = "XX" if self.parameter == "inclination" else f"{b.inclination:02d}"
-        return f"a{b.amplitude:02d}_p{p}_i{i}"
+        return self.base.masked_case(self.parameter)
 
     @property
     def default_output_dir(self) -> Path:
-        return Path("results") / self.case_label / f"gpod_{self.parameter}"
+        """``results/<case_label>/gpod_<parameter>``; for a pitch or
+        inclination sweep the (fixed) wind speed is part of the path
+        (``results/a01_pXX_i50/u10/gpod_pitch``), like the other methods."""
+        path = Path("results") / self.case_label
+        if self.parameter != "wind_speed":
+            path /= f"u{self.base.wind_speed:02g}"
+        return path / f"gpod_{self.parameter}"
