@@ -91,8 +91,8 @@ class CaseConfig:
 
     @property
     def case(self) -> str:
-        return (f"a{self.amplitude:02g}_p{self.pitch:02g}"
-                f"_i{self.inclination:02g}")
+        return (f"a{self.amplitude:.1f}_p{self.pitch:.2f}"
+                f"_i{self.inclination:.2f}")
 
     def masked_case(self, parameter: str | None) -> str:
         """Case code with the swept ``parameter`` replaced by ``XX``.
@@ -109,4 +109,4 @@ class CaseConfig:
     def output_dir_for(self, method: str) -> Path:
         """Default output folder: ``results/<case>_u<speed>/<method>``."""
         return Path("results") / f"{self.data_dir.stem}" \
-            / f"{self.case}_u{self.wind_speed:02g}" / method
+            / f"{self.case}_u{self.wind_speed:02.2f}" / method

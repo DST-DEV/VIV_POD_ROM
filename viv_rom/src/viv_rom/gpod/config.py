@@ -158,7 +158,7 @@ class GlobalPODConfig:
         """``results/<case_label>/gpod_<parameter>``; for a pitch or
         inclination sweep the (fixed) wind speed is part of the path
         (``results/a01_pXX_i50/u10/gpod_pitch``), like the other methods."""
-        path = Path("results") / self.case_label
+        path = Path("results") / f"{self.base.data_dir.stem}" / self.case_label
         if self.parameter != "wind_speed":
             path /= f"u{self.base.wind_speed:02g}"
         return path / f"gpod_{self.parameter}"

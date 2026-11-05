@@ -61,7 +61,9 @@ OUTPUT_DIR_BASE = Path(__file__).parent / "results" / DATA_DIR.stem
 def process_case(file_name, pitch, inclination, amplitude, wind_speed):
     """Run spectral analysis and POD for one case. Returns log messages."""
     log = []
-    output_dir_case = OUTPUT_DIR_BASE / f"p{pitch:.2f}_i{inclination:.2f}"
+    output_dir_case = OUTPUT_DIR_BASE / (f"p{amplitude:.1f}_p{pitch:.2f}"
+                                         f"_i{inclination:.2f}"
+                                         f"_u{wind_speed:.2f}")
 
     # Run spectral analysis
     if DO_SPECTRAL:
