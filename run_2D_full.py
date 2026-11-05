@@ -9,18 +9,18 @@ for _var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
 # Avoid GUI backends in worker processes (plots are only saved to disk)
 os.environ.setdefault("MPLBACKEND", "Agg")
 
-from concurrent.futures import ProcessPoolExecutor, as_completed
-from pathlib import Path
-import re
-import time
-import traceback
+from concurrent.futures import ProcessPoolExecutor, as_completed  # noqa: E402
+from pathlib import Path  # noqa: E402
+import re  # noqa: E402
+import time  # noqa: E402
+import traceback  # noqa: E402
 
-import numpy as np
+import numpy as np  # noqa: E402
 
-from viv_rom.pod.config import PODConfig
-from viv_rom.spectral.config import SpectralConfig
-from viv_rom.pod.pipeline import run as run_pod
-from viv_rom.spectral.pipeline import run as run_spectral
+from viv_rom.pod.config import PODConfig  # noqa: E402
+from viv_rom.spectral.config import SpectralConfig  # noqa: E402
+from viv_rom.pod.pipeline import run as run_pod  # noqa: E402
+from viv_rom.spectral.pipeline import run as run_spectral  # noqa: E402
 
 
 # =============================================================================
