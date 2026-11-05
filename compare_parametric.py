@@ -20,6 +20,7 @@ import hashlib
 import json
 import os
 import pickle
+import re
 import sys
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from enum import Enum
@@ -66,6 +67,12 @@ class Sweep(Enum):
         self.label = label
 
 
+class SweepMode(Enum):
+    """Mode for which sweep values to use"""
+    ALL = "Use all simulations which match the fixed parameters"
+    VALUES = "Use specific values provided via SWEEP_VALUES"
+
+
 class AbcissaType(Enum):
     SPAN_POS = "spanwise position (root y-coordinate) [m]"
     RED_VEL = "reduced velocity [-]"
@@ -87,6 +94,7 @@ class SheddingPlotMode(Enum):
 # User configuration
 # =============================================================================
 SWEEP = Sweep.PITCH
+SWEEP_MODE = SweepMode.ALL
 
 # Values of the swept parameter
 SWEEP_VALUES: dict[Sweep, list[float]] = {
@@ -144,6 +152,12 @@ _div_colors = ["#05bdfa", "#055be4", "#0c17bd", "#200677", "#000000",
 cmap_diverging = mpl.colors.LinearSegmentedColormap.from_list(
     "blue_black_inferno", _div_colors, N=256)
 
+FILE_PATTERN = re.compile(
+    r"p(?P<pitch>[-+]?\d*\.?\d+)i(?P<inclination>[-+]?\d*\.?\d+)"
+    r"a(?P<amplitude>[-+]?\d*\.?\d+)u(?P<speed>[-+]?\d*\.?\d+)\.1HY$",
+    re.IGNORECASE
+)
+
 
 # =============================================================================
 # Case naming and configs
@@ -160,6 +174,12 @@ def case_params(sweep: Sweep, value: float) -> dict[str, float]:
     params = dict(BASE_PARAMS)
     params[sweep.key] = value
     return params
+
+
+def fixed_params(sweep: Sweep) -> list:
+    """Fixed parameter names, e.g. ('amplitude', 'inclination', 'wind_speed')
+    for a pitch sweep."""
+    return [param for param in BASE_PARAMS.keys() if param != sweep.key]
 
 
 def fixed_tag(sweep: Sweep) -> str:
@@ -680,7 +700,28 @@ def plot_red_vel_span(ctx: PlotContext) -> Figure:
 # =============================================================================
 def main():
     sweep = SWEEP
-    values = sorted(SWEEP_VALUES[sweep])
+
+    if SWEEP_MODE is SweepMode.VALUES:
+        values = sorted(SWEEP_VALUES[sweep])
+    elif SWEEP_MODE is SweepMode.ALL:
+        # Collect all cases
+        cases = []
+        for file in sorted(DATA_DIRS[sweep].iterdir()):
+            match = FILE_PATTERN.match(file.name)
+            if match:
+                cases.append({"pitch": float(match.group("pitch")),
+                              "inclination": float(match.group("inclination")),
+                              "amplitude": float(match.group("amplitude")),
+                              "wind_speed": float(match.group("speed"))})
+
+        values = sorted([c[sweep.key] for c in cases
+                         if all(c[param] == BASE_PARAMS[param]
+                                for param in fixed_params(sweep))])
+
+        if not values:
+            raise OSError("No matching cases found.")
+    else:
+        raise ValueError("Invalid sweep mode")
     root = output_root(sweep)
     pod_dir, spec_dir = root / "pod", root / "spectral"
     pod_dir.mkdir(parents=True, exist_ok=True)
