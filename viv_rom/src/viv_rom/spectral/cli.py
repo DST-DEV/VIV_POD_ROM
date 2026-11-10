@@ -86,6 +86,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def build_config(args: argparse.Namespace) -> SpectralConfig:
+    phase_mask_db = args.phase_mask_db if not args.no_phase_mask else None
     return SpectralConfig(
         **case_kwargs(args), frame=args.frame, field=args.field,
         stations=tuple(args.stations), n_harmonics=args.n_harmonics,
@@ -96,6 +97,7 @@ def build_config(args: argparse.Namespace) -> SpectralConfig:
         do_spanwise_phase_map=not args.no_phase_map,
         do_spectrogram=not args.no_spectrogram,
         unwrap_phase=args.unwrap_phase,
+        phase_mask_threshold_db=phase_mask_db,
 
         do_forcing_response=not args.no_forcing_response,
         response_harmonics=args.response_harmonics,

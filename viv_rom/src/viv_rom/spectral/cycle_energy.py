@@ -70,6 +70,8 @@ def per_cycle_integral(values: np.ndarray, t: np.ndarray, period: float,
         raise ValueError("The record does not contain a complete forcing "
                          "period after t_start.")
     edges = t0 + period * np.arange(n_cycles + 1)
+    cycle_idxs = int(np.floor(t0 / period)) + np.arange(1, n_cycles + 1)
+    print(t0 / period)
 
     # Cumulative trapezoid integral C(t_i) and exact value at the edges:
     # C(b) = C(t_i) + (b - t_i) * (p_i + p(b)) / 2
@@ -93,7 +95,7 @@ def per_cycle_integral(values: np.ndarray, t: np.ndarray, period: float,
     cum_edge = cum[..., left_edge_idx] \
         + (edges - t[left_edge_idx]) \
         * (values[..., left_edge_idx] + p_edge) / 2
-    return np.diff(cum_edge, axis=-1).T, edges
+    return np.diff(cum_edge, axis=-1).T, edges, cycle_idxs
 
 
 @dataclass(frozen=True, eq=False)
@@ -154,6 +156,7 @@ class CycleEnergy:
     y : ndarray, shape (n_stations,)
     edges : ndarray, shape (n_cycles + 1,)
         Cycle boundaries [s].
+    cycle_idxs : ndarray, shape (n_cycles)
     energy : ndarray, shape (n_cycles, n_stations)
         ``E_c(y)`` [J/m].
     total : ndarray, shape (n_cycles,)
@@ -161,6 +164,7 @@ class CycleEnergy:
     """
     y: np.ndarray
     edges: np.ndarray
+    cycle_idxs: np.ndarray
     energy: np.ndarray
     total: np.ndarray
 
@@ -219,6 +223,8 @@ def cycle_energy_analysis(Fx: np.ndarray, Fz: np.ndarray, vx: np.ndarray,
         Start of the first cycle (default: first sample).
     """
     power = injected_power(Fx, Fz, vx, vz)
-    energy, edges = per_cycle_integral(power, t, 1.0 / f_forcing, t_start)
-    return CycleEnergy(y=np.asarray(y), edges=edges, energy=energy,
-                       total=np.trapezoid(energy, y, axis=1))
+    energy, edges, cycle_idxs = per_cycle_integral(power, t,
+                                                   period=1.0 / f_forcing,
+                                                   t_start=t_start)
+    return CycleEnergy(y=np.asarray(y), edges=edges, cycle_idxs=cycle_idxs,
+                       energy=energy, total=np.trapezoid(energy, y, axis=1))

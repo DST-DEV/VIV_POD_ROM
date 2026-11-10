@@ -49,7 +49,7 @@ def _mark_harmonics(ax: Axes, f_forcing: float, n_harmonics: int, *,
     draw = ax.axvline if vertical else ax.axhline
     for h in range(1, n_harmonics + 1):
         extra = {"label": label} if label and h == 1 else {}
-        draw(h * f_forcing, color=color, ls="--", lw=0.8, **extra)
+        draw(h * f_forcing, color=color, ls="--", lw=0.7, **extra)
 
 
 def plot_station_psd(y: np.ndarray, stations: Sequence[int],
@@ -271,7 +271,7 @@ def plot_cycle_energy(cycle: CycleEnergy, stations: Sequence[int]) -> Figure:
     tot = cycle.total_stats
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11, 4.5))
 
-    cycles = np.arange(1, cycle.n_cycles + 1)
+    cycles = cycle.cycle_idxs
     significant = np.abs(stats.mean) >= 1e-2 * np.abs(stats.mean).max()
     for k in stations:
         if significant[k]:  # skip stations with practically no injection
