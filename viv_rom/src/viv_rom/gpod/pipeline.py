@@ -51,9 +51,9 @@ def analyse(config: GlobalPODConfig, loader: CaseLoader = load_case
     ``loader`` supplies the force field of each simulation (default: read
     the ``.1HY`` files); see :func:`viv_rom.gpod.snapshots.load_snapshots`.
     """
-    logger.info("Global POD over %s = %s (case %s, field '%s')",
+    logger.info("Global POD over %s = %s (case %s, frame '%s', field '%s')",
                 config.parameter, list(config.values), config.case_label,
-                config.base.field)
+                config.base.frame_name, config.base.field)
     cases, missing = load_snapshots(config, loader)
     return analyse_snapshots(cases, config, missing=missing)
 

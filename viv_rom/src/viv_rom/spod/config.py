@@ -19,6 +19,9 @@ class SPODConfig(CaseConfig):
 
     Attributes
     ----------
+    frame : str
+        Only the blade frame (``"blade"``, the default) is supported by the
+        SPOD.
     field : {"fx", "fz", "combined"}
         Force component(s) decomposed.
     weighting : str
@@ -77,6 +80,10 @@ class SPODConfig(CaseConfig):
 
     def __post_init__(self):
         super().__post_init__()
+        if self.frame_name != "blade":
+            raise ValueError(
+                "The SPOD analyses the forces in the blade frame only "
+                f"(frame='blade'), got {self.frame_name!r}.")
         if self.field not in FIELD_OPTIONS:
             raise ValueError(f"Unknown field option: {self.field!r} "
                              f"(use one of {FIELD_OPTIONS}).")

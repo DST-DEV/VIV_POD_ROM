@@ -7,7 +7,7 @@ from functools import partial
 from viv_rom.cli_common import (add_case_arguments, add_export_arguments,
                                 case_kwargs, export_kwargs,
                                 run_over_sweep, setup_runtime)
-from viv_rom.pod.config import PODConfig
+from viv_rom.pod.config import PODConfig, available_fields
 from viv_rom.pod.energy_injection import (available_aggregators,
                                           available_references)
 from viv_rom.pod.normalization import available_normalizers
@@ -15,11 +15,14 @@ from viv_rom.pod.normalization import available_normalizers
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
     default_config = PODConfig()
-    add_case_arguments(parser)
+    add_case_arguments(parser, default_config)
     add_export_arguments(parser)
-    parser.add_argument("--field", choices=("fx", "fz", "combined"),
+    parser.add_argument("--field", choices=available_fields(),
                         default=default_config.field,
-                        help="force component(s) for POD")
+                        help="force component(s) for POD: 'combined' or one "
+                             "component of the chosen --frame (fx/fz, "
+                             "fpar/fperp, fdrag/flift or fd_rel/fl_rel) "
+                             "(default: %(default)s)")
     parser.add_argument("--n-modes-show", type=int,
                         default=default_config.n_modes_show)
     parser.add_argument("--station-y", type=float,
@@ -66,17 +69,22 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def build_config(args: argparse.Namespace) -> PODConfig:
-    return PODConfig(
-        **case_kwargs(args), field=args.field,
-        n_modes_show=args.n_modes_show, station_y=args.station_y,
-        do_power_check=not args.no_power_check,
-        normalization=tuple(args.normalization), air_density=args.air_density,
-        do_energy_analysis=not args.no_energy_analysis,
-        energy_tolerance=args.energy_tolerance,
-        energy_error_metrics=tuple(args.energy_metrics),
-        energy_error_reference=args.energy_reference,
-        phase_modes=args.phase_modes, phase_harmonics=args.phase_harmonics,
-        unwrap_phase=args.unwrap_phase)
+    try:
+        return PODConfig(
+            **case_kwargs(args), field=args.field,
+            n_modes_show=args.n_modes_show, station_y=args.station_y,
+            do_power_check=not args.no_power_check,
+            normalization=tuple(args.normalization),
+            air_density=args.air_density,
+            do_energy_analysis=not args.no_energy_analysis,
+            energy_tolerance=args.energy_tolerance,
+            energy_error_metrics=tuple(args.energy_metrics),
+            energy_error_reference=args.energy_reference,
+            phase_modes=args.phase_modes,
+            phase_harmonics=args.phase_harmonics,
+            unwrap_phase=args.unwrap_phase)
+    except ValueError as err:       # e.g. a field the chosen frame lacks
+        raise SystemExit(f"error: {err}") from None
 
 
 def run_from_args(args: argparse.Namespace) -> int:

@@ -23,9 +23,12 @@ class GlobalPODConfig:
     ----------
     base : PODConfig
         Template for every simulation: case code (amplitude, pitch,
-        inclination), data folder, trimming, field selection, normalisation
-        (applied *per case*, with that case's wind speed), energy and phase
-        options. ``base.<parameter>`` is replaced by each of ``values``.
+        inclination), data folder, trimming, force frame and field
+        selection, normalisation (applied *per case*, with that case's wind
+        speed), energy and phase options. ``base.<parameter>`` is replaced by
+        each of ``values``. A frame given by name (``base.frame``) is built
+        for every simulation, so a frame that depends on the case (inflow,
+        relative inflow) follows the swept parameter.
     parameter : {"wind_speed", "pitch", "inclination"}
         The varying parameter.
     values : sequence of int

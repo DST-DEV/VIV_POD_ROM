@@ -134,15 +134,15 @@ def coefficient_spectrum(signal: np.ndarray, dt: float
 
 def energy_injection_of(case: Snapshots, model: PhysicalReconstructor,
                         options: EnergyOptions) -> EnergyInjection:
-    """Energy injection of ``case`` split over the modes of ``model``."""
-    cfg = case.config
-    omega = 2 * np.pi * cfg.f_forcing
-    amp = cfg.effective_motion_amplitude
+    """Energy injection of ``case`` split over the modes of ``model``.
+
+    The velocity of the motion is taken in the frame of the field of
+    ``case`` (the power is the same in every frame).
+    """
+    v1, v2 = case.section_velocity()
     return energy_injection_analysis(
         model=model, field=case.field, field_info=case.field_info,
-        y=case.y, t=case.t,
-        vx=cfg.motion.velocity("x", case.y, case.t, amp, omega),
-        vz=cfg.motion.velocity("z", case.y, case.t, amp, omega),
+        y=case.y, t=case.t, vx=v1, vz=v2,
         tolerance=options.tolerance, aggregators=options.aggregators,
         reference=options.reference, max_modes=options.max_modes)
 
@@ -176,4 +176,5 @@ def power_check_of(case: Snapshots, pod: PODResult,
         motion=cfg.motion, amplitude=cfg.effective_motion_amplitude,
         omega=2 * np.pi * cfg.f_forcing, n_modes=n_modes,
         work_file=case.force_file.source_file.with_suffix(".1work"),
-        n_skip=options.n_skip, n_last=options.n_last)
+        n_skip=options.n_skip, n_last=options.n_last,
+        section_velocity=case.section_velocity())

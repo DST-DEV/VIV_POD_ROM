@@ -2,7 +2,12 @@
 
 Every simulation becomes a :class:`CaseSnapshots`: its raw (physical) snapshot
 matrix, cropped to whole forcing periods, together with the per-point scaling
-of the configured normalisation. Nothing is centred or decomposed here, so
+of the configured normalisation. The matrix is expressed in the force frame
+of the configuration (``base.frame``), built separately for every simulation
+(a frame that depends on the case, such as the inflow frame, follows the
+swept parameter, so each simulation is analysed in its own frame and the
+pooled modes are the structures of those components). Nothing is centred or
+decomposed here, so
 the same snapshots can be used to fit any number of bases (all simulations,
 leave-one-out subsets, ...).
 
@@ -121,7 +126,8 @@ def snapshots_from_force_file(force_file: ForceFieldFile, config: PODConfig,
     data = base.force_file.data
     return CaseSnapshots(
         config=config, force_file=base.force_file, field=base.field,
-        field_info=base.field_info, scaling=base.scaling, value=int(value),
+        field_info=base.field_info, scaling=base.scaling, frame=base.frame,
+        value=int(value),
         dt=dt, n_periods=(data.t[-1] - data.t[0] + dt) * config.f_forcing,
         n_cropped=n_cropped)
 

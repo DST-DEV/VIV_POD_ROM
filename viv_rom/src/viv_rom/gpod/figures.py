@@ -17,8 +17,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
 
+import numpy as np
 from matplotlib.figure import Figure
 
+from viv_rom.domain.frames import frame_modeshapes
 from viv_rom.domain.motion import ForcedMotion
 from viv_rom.figures import FigureCatalogue, FigureSpec
 from viv_rom.gpod import plotting
@@ -33,19 +35,28 @@ __all__ = ["FigureContext", "FigureSpec", "available_figures",
 @dataclass(frozen=True, eq=False)
 class FigureContext:
     """What the figures may draw on: the results and the few settings of the
-    run that affect the drawing."""
+    run that affect the drawing.
+
+    ``mode_shapes`` are the forced-motion shapes in the components of the
+    analysis frame, for the case of ``config.base`` (``None``: those of the
+    blade frame).
+    """
     result: GlobalPODResult
     loo: LeaveOneOutResult | None
     motion: ForcedMotion
     n_modes_show: int
     f_forcing: float
+    mode_shapes: tuple[np.ndarray, np.ndarray] | None = None
 
     @classmethod
     def from_config(cls, result: GlobalPODResult, config: GlobalPODConfig,
                     loo: LeaveOneOutResult | None = None) -> "FigureContext":
         base = config.base
         return cls(result=result, loo=loo, motion=base.motion,
-                   n_modes_show=base.n_modes_show, f_forcing=base.f_forcing)
+                   n_modes_show=base.n_modes_show, f_forcing=base.f_forcing,
+                   mode_shapes=frame_modeshapes(
+                       base.frame_instance(), base.motion, result.y,
+                       base.f_forcing))
 
 
 _CATALOGUE: FigureCatalogue[FigureContext] = FigureCatalogue()
@@ -84,7 +95,8 @@ def _spatial_modes(ctx: FigureContext) -> Figure:
     r = ctx.result
     return pod_plotting.plot_spatial_modes(
         y=r.y, pod=r.basis, field_info=r.field_info, motion=ctx.motion,
-        n_show=ctx.n_modes_show, normalization=r.normalization_names)
+        n_show=ctx.n_modes_show, normalization=r.normalization_names,
+        shapes=ctx.mode_shapes)
 
 
 @register_figure("03_reconstruction_error")

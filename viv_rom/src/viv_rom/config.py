@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from viv_rom.domain.blade import DEFAULT_BLADE_FILE
+from viv_rom.domain.frames import ForceFrame, make_frame
 from viv_rom.domain.motion import FIRST_EDGEWISE_MODE, ForcedMotion
 
 _CASE_RE = re.compile(r"^a(?P<amplitude>\d+|\d+.\d+)_p(?P<pitch>\d+|\d+.\d+)"
@@ -26,7 +27,8 @@ def parse_case(case: str) -> dict[str, float]:
 class CaseConfig:
     """Which CFD case to load and how to trim it.
 
-    Method-specific configs (``PODConfig``, ``SpectralConfig``) extend this.
+    Method-specific configs (``PODConfig``, ``SpectralConfig``, ...) extend
+    this.
 
     Attributes
     ----------
@@ -60,6 +62,24 @@ class CaseConfig:
     blade_file : Path
         windIO ``.yaml`` description of the blade (chord, twist), used by
         the ``inflow`` frame. Default ``data/IEA_10MW/IEA-10-198-RWT.yaml``.
+    frame : str or ForceFrame
+        Coordinate frame the sectional forces are rotated into before they
+        are analysed (see :mod:`viv_rom.domain.frames`):
+
+        ``"blade"`` (default): the blade-root frame of the CFD, ``Fx``
+        (edgewise) / ``Fz`` (flapwise).
+        ``"motion"``: along / normal to the local direction of the forced
+        motion, ``F_par`` / ``F_perp``.
+        ``"inflow"``: along / normal to the free stream, ``F_D`` / ``F_L``
+        (uses the case's pitch and inclination).
+        ``"rel_inflow"``: along / normal to the inflow relative to the moving
+        section, ``F_D,rel`` / ``F_L,rel`` (depends on span and time; also
+        uses the wind speed, the motion amplitude and the forcing frequency).
+        Or a :class:`~viv_rom.domain.frames.ForceFrame` instance (then fixed:
+        it does not follow a sweep of the pitch, ...).
+
+        A method that does not support every frame says so; its config
+        refuses the others.
     """
     data_dir: Path = Path("./data/p85i50_a1p00_usweep")
     amplitude: int = 1
@@ -74,10 +94,12 @@ class CaseConfig:
     motion: ForcedMotion = field(default=FIRST_EDGEWISE_MODE, repr=False)
     motion_amplitude: float | None = None
     blade_file: Path = DEFAULT_BLADE_FILE
+    frame: str | ForceFrame = "blade"
 
     def __post_init__(self):
         self.data_dir = Path(self.data_dir)
         self.blade_file = Path(self.blade_file)
+        self.frame_instance()       # fail early on an unknown frame name
 
     @classmethod
     def from_case(cls, case: str, **kwargs):
@@ -88,6 +110,26 @@ class CaseConfig:
     def effective_motion_amplitude(self) -> float:
         return (float(self.amplitude) if self.motion_amplitude is None
                 else self.motion_amplitude)
+
+    def frame_instance(self) -> ForceFrame:
+        """The configured force frame as an object.
+
+        A frame given by name is built for this case (its pitch,
+        inclination, wind speed, ...), so it follows a parameter sweep.
+        """
+        if isinstance(self.frame, str):
+            return make_frame(self.frame, self.motion, pitch=self.pitch,
+                              inclination=self.inclination,
+                              blade_file=self.blade_file,
+                              wind_speed=self.wind_speed,
+                              amplitude=self.effective_motion_amplitude,
+                              f_forcing=self.f_forcing)
+        return self.frame
+
+    @property
+    def frame_name(self) -> str:
+        """Name of the configured frame."""
+        return self.frame if isinstance(self.frame, str) else self.frame.name
 
     @property
     def case(self) -> str:

@@ -26,7 +26,8 @@ def _modes_section(result: PODAnalysisResult, config: PODConfig
                    ) -> list[str]:
     pod = result.pod
     lines = [
-        f"--- POD summary (field = '{config.field}', normalization = "
+        f"--- POD summary (frame = '{config.frame_name}', field = "
+        f"'{config.field}', normalization = "
         f"{', '.join(result.preprocessing.normalization_names) or 'none'}) "
         "---",
         f"{'mode':>4} {'energy %':>10} {'cum %':>8} "

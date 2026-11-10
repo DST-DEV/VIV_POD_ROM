@@ -92,6 +92,9 @@ def analyse_snapshots(snapshots: Snapshots,
     options = options or AnalysisOptions.from_config(snapshots.config)
     y, t = snapshots.y, snapshots.t
     dt, n_periods = log_record(y, t, snapshots.config.f_forcing)
+    describe = getattr(snapshots.frame, "describe", None)
+    logger.info("  frame: %s", describe() if callable(describe)
+                else snapshots.frame.name)
     logger.info("  normalization: %s",
                 ", ".join(snapshots.scaling.names) or "none")
 

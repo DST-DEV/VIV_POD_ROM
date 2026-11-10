@@ -31,7 +31,10 @@ time. The rotation then depends on ``(y, t)``.
 
 A frame is a strategy: anything with ``name``, ``labels`` and
 ``transform(y, Fx, Fz)`` can be used. Register new ones with
-:func:`register_frame` to make them selectable by name.
+:func:`register_frame` to make them selectable by name. The transformation
+must be orthogonal (a rotation, possibly with a reflection): the sectional
+power ``F . v`` is then the same in every frame, which the energy-injection
+analyses rely on (see :func:`frame_velocity`).
 """
 from __future__ import annotations
 
@@ -43,7 +46,7 @@ import numpy as np
 from viv_rom.domain.blade import BladeGeometry, load_blade_geometry
 from viv_rom.domain.inflow import (InflowConvention, normal_speed_factor,
                                    spanwise_speed_factor, wrap_angle)
-from viv_rom.domain.motion import ForcedMotion
+from viv_rom.domain.motion import FIRST_EDGEWISE_MODE, ForcedMotion
 from viv_rom.registry import Registry
 
 
@@ -106,6 +109,106 @@ def make_frame(name: str, motion: ForcedMotion, **context) -> ForceFrame:
     the factory; frames that do not depend on it ignore it.
     """
     return _FRAMES.get(name)(motion, **context)
+
+
+def available_components() -> tuple[str, ...]:
+    """Component keys of every registered frame (registration order, no
+    duplicates), e.g. ``("fx", "fz", "fpar", "fperp", ...)``.
+
+    A method that analyses single components offers these (plus its own
+    "all components" option) and checks the choice against the configured
+    frame.
+    """
+    keys: list[str] = []
+    for name in available_frames():
+        for key in make_frame(name, FIRST_EDGEWISE_MODE).labels:
+            if key not in keys:
+                keys.append(key)
+    return tuple(keys)
+
+
+# ---------------------------------------------------------------------------
+# The prescribed motion seen from a frame
+# ---------------------------------------------------------------------------
+def _ordered(frame: ForceFrame, components: Mapping[str, np.ndarray]
+             ) -> tuple[np.ndarray, ...]:
+    """The output of ``transform`` as a tuple in the order of
+    ``frame.labels`` (the order of a field laid out in that frame)."""
+    try:
+        return tuple(components[key] for key in frame.labels)
+    except KeyError as err:
+        raise ValueError(
+            f"Frame {frame.name!r} returned the components "
+            f"{tuple(components)}, but declares {tuple(frame.labels)}."
+        ) from err
+
+
+def frame_velocity(frame: ForceFrame, motion: ForcedMotion, y, t,
+                   amplitude: float, omega: float
+                   ) -> tuple[np.ndarray, np.ndarray]:
+    """Prescribed section velocity expressed in the components of ``frame``.
+
+    The velocity ``(v_x, v_z)`` of :meth:`ForcedMotion.velocity` is rotated
+    exactly like the forces, giving ``(v_1, v_2)`` in the order of
+    ``frame.labels``, each of shape ``(len(y), len(t))``. A frame is an
+    orthogonal transformation, so ``F_1 v_1 + F_2 v_2 = Fx vx + Fz vz``: the
+    sectional power is the same in every frame (for the blade frame this
+    returns ``(v_x, v_z)`` unchanged). Time-dependent frames are evaluated
+    at the times ``t``.
+    """
+    y, t = np.asarray(y, float), np.asarray(t, float)
+    vx = motion.velocity("x", y, t, amplitude, omega)
+    vz = motion.velocity("z", y, t, amplitude, omega)
+    return _ordered(frame, transform_forces(frame, y, vx, vz, t))
+
+
+def frame_modeshapes(frame: ForceFrame, motion: ForcedMotion, y,
+                     f_forcing: float | None = None, n_t: int = 64
+                     ) -> tuple[np.ndarray, np.ndarray]:
+    """Shape of the prescribed section velocity in the components of ``frame``.
+
+    The velocity is ``v(y, t) = psi(y) A omega cos(omega t)`` in the blade
+    frame, with ``psi`` the (un-normalised) mode shapes of the motion. This
+    returns the amplitude ``(psi_1(y), psi_2(y))`` of its ``cos(omega t)``
+    component in the frame, in the order of ``frame.labels``, each of shape
+    ``(len(y),)``. It is the shape that decides how a spatial mode of a force
+    field laid out in the frame couples to the motion, and the weight of the
+    ``"work"`` normalisation.
+
+    For a frame that does not depend on time these are the mode shapes
+    rotated like the forces (for the blade frame the mode shapes
+    themselves). For a time-dependent frame (``time_dependent = True``) the
+    rotation oscillates, so the ``cos(omega t)`` amplitude is taken over one
+    forcing period (``n_t`` samples), which needs ``f_forcing`` [Hz].
+    """
+    y = np.asarray(y, float)
+    px = motion.modeshape("x", y, normalize=False)
+    pz = motion.modeshape("z", y, normalize=False)
+    if not getattr(frame, "time_dependent", False):
+        comps = _ordered(frame, frame.transform(y, px[:, None], pz[:, None]))
+        return _snap_to_zero(tuple(np.asarray(c, float)[:, 0]
+                                   for c in comps))
+
+    if f_forcing is None or f_forcing <= 0:
+        raise ValueError(f"Frame {frame.name!r} depends on time; "
+                         "f_forcing [Hz] is required.")
+    t = np.arange(n_t) / (n_t * f_forcing)             # one whole period
+    c = np.cos(2 * np.pi * f_forcing * t)
+    comps = _ordered(frame, transform_forces(
+        frame, y, px[:, None] * c, pz[:, None] * c, t))
+    return _snap_to_zero(tuple(2.0 / n_t * (np.asarray(x, float) @ c)
+                               for x in comps))
+
+
+def _snap_to_zero(shapes: tuple[np.ndarray, ...], rtol: float = 1e-12
+                  ) -> tuple[np.ndarray, ...]:
+    """Set round-off (entries below ``rtol`` times the largest magnitude of
+    any component) to exactly zero, e.g. the component of the motion normal
+    to itself in the motion frame."""
+    scale = max(float(np.max(np.abs(s))) for s in shapes)
+    if scale == 0.0:
+        return shapes
+    return tuple(np.where(np.abs(s) <= rtol * scale, 0.0, s) for s in shapes)
 
 
 # ---------------------------------------------------------------------------

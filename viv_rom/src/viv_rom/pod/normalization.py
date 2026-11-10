@@ -15,9 +15,13 @@ Built-in strategies
     coefficient times chord).
 ``"work"``: :class:`WorkWeightNormalizer`
     ``F * v_amp(y)`` with ``v_amp = phi(y) * A * omega`` the amplitude of the
-    prescribed velocity. The weighted field is the (signed) sectional power
-    amplitude [W/m], so the POD energy measures how strongly each section
-    takes part in the energy injection instead of how large its force is.
+    prescribed velocity (in the components of the analysis frame). The
+    weighted field is the (signed) sectional power amplitude [W/m], so the
+    POD energy measures how strongly each section takes part in the energy
+    injection instead of how large its force is.
+
+The factors are given per component of the analysis frame (``Fx``/``Fz`` in
+the blade frame; see :class:`ComponentScales`).
 
 Adding a strategy (Open/Closed)
 -------------------------------
@@ -34,11 +38,12 @@ command line.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol, Sequence, runtime_checkable
 
 import numpy as np
 
+from viv_rom.domain.frames import BladeFrame, ForceFrame, frame_modeshapes
 from viv_rom.domain.motion import ForcedMotion
 from viv_rom.pod.core import FieldInfo
 from viv_rom.registry import Registry
@@ -57,6 +62,8 @@ class ContextSettings(Protocol):
 
     @property
     def effective_motion_amplitude(self) -> float: ...
+
+    def frame_instance(self) -> ForceFrame: ...
 
 
 @dataclass(frozen=True, eq=False)
@@ -77,6 +84,9 @@ class NormalizationContext:
         Angular excitation frequency [rad/s].
     air_density : float
         ``rho`` [kg/m^3].
+    frame : ForceFrame
+        Frame the forces are analysed in (default: the blade frame). The
+        scales returned by a strategy belong to its two components.
     """
     y: np.ndarray
     wind_speed: float
@@ -84,23 +94,33 @@ class NormalizationContext:
     amplitude: float
     omega: float
     air_density: float = RHO_AIR
+    frame: ForceFrame = field(default_factory=BladeFrame)
 
     @classmethod
     def from_config(cls, config: "ContextSettings", y: np.ndarray,
-                    wind_speed: float) -> "NormalizationContext":
+                    wind_speed: float, frame: ForceFrame | None = None
+                    ) -> "NormalizationContext":
         """The context of a simulation with sections ``y`` at ``wind_speed``
-        under the settings of ``config`` (a ``PODConfig``)."""
+        under the settings of ``config`` (a ``PODConfig``).
+
+        ``frame`` is the frame of the snapshots; by default the one the
+        config asks for.
+        """
         return cls(y=y, wind_speed=wind_speed, motion=config.motion,
                    amplitude=config.effective_motion_amplitude,
                    omega=2 * np.pi * config.f_forcing,
-                   air_density=config.air_density)
+                   air_density=config.air_density,
+                   frame=config.frame_instance() if frame is None else frame)
 
 
 @dataclass(frozen=True, eq=False)
 class ComponentScales:
-    """Multiplicative factors for the Fx and Fz components per section.
+    """Multiplicative factors for the two force components per section.
 
-    Both arrays have shape ``(n_sections,)``.
+    Both arrays have shape ``(n_sections,)``. ``fx`` and ``fz`` are the
+    factors of the first and second component of the analysis frame
+    (``context.frame``): ``Fx`` and ``Fz`` in the blade frame, ``F_par`` and
+    ``F_perp`` in the motion frame, ...
     """
     fx: np.ndarray
     fz: np.ndarray
@@ -179,6 +199,14 @@ class WorkWeightNormalizer:
     power is ``p = Fx*vx + Fz*vz``, so ``F_i * phi_i * A * omega`` is the
     power amplitude carried by component ``i``. The sign of ``phi`` is kept.
 
+    In another frame the weight of a component is the amplitude of the
+    velocity component in that frame (:func:`~viv_rom.domain.frames.
+    frame_modeshapes`). In the motion frame the force normal to the motion
+    does no work, its weight is therefore the floor and the normalised
+    field is, in effect, the power carried by ``F_par``. For a
+    time-dependent frame (``rel_inflow``) the weight is that of the
+    ``cos(omega t)`` component of the rotating velocity.
+
     Parameters
     ----------
     floor : float
@@ -192,19 +220,17 @@ class WorkWeightNormalizer:
     name: str = "work"
 
     def scales(self, ctx: NormalizationContext) -> ComponentScales:
-        w = {}
-        for comp in ("Fx", "Fz"):
-            w[comp] = ctx.motion.velocity_amplitude(
-                comp, ctx.y, amplitude=ctx.amplitude, omega=ctx.omega)
-        w_max = max(np.max(np.abs(w["Fx"])), np.max(np.abs(w["Fz"])))
+        shapes = frame_modeshapes(ctx.frame, ctx.motion, ctx.y,
+                                  ctx.omega / (2 * np.pi))
+        w = [shape * ctx.amplitude * ctx.omega for shape in shapes]
+        w_max = max(np.max(np.abs(vec)) for vec in w)
         if w_max == 0:
             raise ValueError("The prescribed motion is zero; work weighting "
                              "is undefined.")
         w_min = self.floor * w_max
-        for comp, vec in w.items():
-            sign = np.where(vec < 0, -1.0, 1.0)
-            w[comp] = sign * np.maximum(np.abs(vec), w_min)
-        return ComponentScales(fx=w["Fx"], fz=w["Fz"])
+        w = [np.where(vec < 0, -1.0, 1.0) * np.maximum(np.abs(vec), w_min)
+             for vec in w]
+        return ComponentScales(fx=w[0], fz=w[1])
 
 
 # =============================================================================

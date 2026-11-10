@@ -26,6 +26,9 @@ Methods (one subpackage each):
                  --normalization dynamic_pressure work --loo
     viv pod --help               # all options of a method
 
+The force frame is a shared case option (`--frame`, `CaseConfig.frame`) of
+every method -- see *Force frame* below.
+
 Shortcuts `viv-pod`, `viv-spectral` and `viv-spod`, and `python -m viv_rom.pod` /
 `python -m viv_rom.spectral` / `python -m viv_rom.spod`, run a single method. Figures go to
 `results/<case>/u<speed>/<method>` unless `-o` is given.
@@ -124,6 +127,41 @@ raises a `TypeError` naming the offending field. From Python,
 `pipeline.run(config, export=False, export_raw=False)` and
 `pipeline.write_results(result, config, output_dir)` do the same as the
 flags.
+
+## Force frame
+
+All methods analyse the force in the frame chosen with `--frame` (shared
+`CaseConfig.frame`, added to each method's parser by
+`cli_common.add_case_arguments`; no method defines its own option):
+
+| `--frame` | components (`--field`) | notes |
+|---|---|---|
+| `blade` (default for pod, gpod, spod) | `fx`, `fz` | CFD / blade root frame |
+| `motion` (default for spectral) | `fpar`, `fperp` | along / normal to the local direction of motion |
+| `inflow` | `fdrag`, `flift` | needs `--blade-file` (twist), depends on pitch and inclination |
+| `rel_inflow` | `fd_rel`, `fl_rel` | relative inflow, time dependent; needs `--blade-file` |
+
+    viv pod  ... --frame motion --field fpar
+    viv gpod ... --frame inflow --blade-file blade.yaml --field combined
+
+`--field` takes the components of the chosen frame, or `combined` (both,
+stacked) for pod / gpod. The frames are orthonormal rotations per station, so
+for the static frames (`blade`, `motion`, `inflow`) the singular values,
+temporal coefficients and energy per section of a `combined` POD do not
+change with the frame; the spatial modes are rotated, and single-component
+fields do differ. `rel_inflow` rotates in time, which mixes harmonics and
+changes the POD itself.
+
+* The `work` normalization and the energy-injection / power diagnostics use
+  the prescribed velocity expressed in the same frame, so the sectional power
+  is frame independent. In the motion frame `F_perp` has no prescribed
+  velocity and gets only the normalization floor weight.
+* gpod builds the frame per case (`CaseConfig.frame_instance()`), so pitch or
+  inclination sweeps with `inflow` follow the swept value.
+* SPOD is restricted to `blade`.
+* The default output directory does not contain the frame: running the same
+  case with another `--frame` overwrites the previous results unless `-o` is
+  given.
 
 ## POD preprocessing and normalization
 
@@ -316,8 +354,8 @@ summary writer (`viv_rom/registry.py`, `figures.py`, `reporting.py`), the
 
 ## Spectral: motion-aligned frame, force at the forcing frequency, cycle energy
 
-* **Frame** (`viv_rom/domain/frames.py`, `--frame {blade,motion}`,
-  `SpectralConfig(frame=...)`). Forces are rotated into the chosen frame
+* **Frame** (`viv_rom/domain/frames.py`, `--frame`,
+  `CaseConfig.frame`, shared by all methods). Forces are rotated into the chosen frame
   *before* every spectral analysis (PSDs, maps, spectrogram, sweep, and the
   analyses below). `blade` (default) is the CFD `Fx`/`Fz`; `motion` rotates
   each station into `F_par` (along the local direction of motion, from the
@@ -431,8 +469,8 @@ untouched:
   `@register_series("03_name")` on a function that yields
   `(file name, figure)` pairs;
 * a *force frame* is registered with `register_frame` in
-  `viv_rom/domain/frames.py` and is then accepted by `SpectralConfig(frame=)`
-  and offered by `--frame`;
+  `viv_rom/domain/frames.py` and is then accepted by `CaseConfig(frame=)`
+  and offered by `--frame` of every method (SPOD excepted);
 * a *section of the text report* is a function in
   `viv_rom/spectral/report.py` from the result to lines of text;
 * the *data source* is a `loader(SpectralConfig) -> ForceFieldFile` passed to

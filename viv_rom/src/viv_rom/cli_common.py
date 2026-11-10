@@ -8,17 +8,30 @@ import argparse
 import dataclasses
 import logging
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Sequence
 
 from viv_rom.config import CaseConfig, parse_case
+from viv_rom.domain.frames import available_frames
 from viv_rom.io.cfd.cfd_reader import available_file_patterns
 from viv_rom.parameters import (SWEEP_PARAMETERS, Sweep, sweep_parameter,
                                 value_range)
 
 
-def add_case_arguments(parser: argparse.ArgumentParser) -> None:
-    """Add the options selecting and trimming a CFD case."""
-    d = CaseConfig()
+def add_case_arguments(parser: argparse.ArgumentParser,
+                       defaults: CaseConfig | None = None,
+                       frames: Sequence[str] | None = None) -> None:
+    """Add the options selecting and trimming a CFD case.
+
+    Parameters
+    ----------
+    defaults : CaseConfig, optional
+        Config whose values are the defaults of the options (the method's
+        own config, e.g. ``PODConfig()``, as methods differ in their default
+        frame). Default: a plain :class:`CaseConfig`.
+    frames : sequence of str, optional
+        The frames the method supports (default: every registered frame).
+    """
+    d = CaseConfig() if defaults is None else defaults
     parser.add_argument("--data-dir", type=Path, default=d.data_dir,
                         help="folder containing the .1HY files")
     parser.add_argument("--case", default=d.case,
@@ -41,6 +54,18 @@ def add_case_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--blade-file", type=Path, default=d.blade_file,
                         help="windIO blade description (chord, twist) used "
                              "by the 'inflow' frame (default: %(default)s)")
+    parser.add_argument("--frame",
+                        choices=tuple(frames) if frames is not None
+                        else available_frames(),
+                        default=d.frame_name,
+                        help="coordinate frame the forces are rotated into "
+                             "before analysis: 'blade' (Fx/Fz as delivered "
+                             "by the CFD), 'motion' (along/normal to the "
+                             "local motion, fpar/fperp), 'inflow' (along/"
+                             "normal to the free stream, fdrag/flift) or "
+                             "'rel_inflow' (along/normal to the inflow "
+                             "relative to the moving section, "
+                             "fd_rel/fl_rel) (default: %(default)s)")
     parser.add_argument("-o", "--output-dir", type=Path, default=None,
                         help="figure output folder (default: "
                              "results/<case>/u<speed>/<method>); with a "
@@ -114,7 +139,7 @@ def case_kwargs(args: argparse.Namespace) -> dict:
             "file_pattern": args.file_pattern,
             "wind_speed": args.wind_speed, "n_skip": args.n_skip,
             "n_last": args.n_last, "f_forcing": args.f_forcing,
-            "blade_file": args.blade_file}
+            "blade_file": args.blade_file, "frame": args.frame}
 
 
 def setup_runtime() -> None:

@@ -63,17 +63,43 @@ def plot_energy_spectrum(pod: EnergySpectrum, n_show: int = 20) -> Figure:
     return fig
 
 
+def _overlay_shapes(y: np.ndarray, field_info: FieldInfo,
+                    motion: ForcedMotion,
+                    shapes: tuple[np.ndarray, np.ndarray] | None
+                    ) -> tuple[np.ndarray, np.ndarray]:
+    """Forced-motion mode shapes of the two components of the field's frame,
+    each scaled to a peak magnitude of one (the blade frame's edgewise and
+    flapwise mode shapes unless ``shapes`` are given)."""
+    if shapes is None:
+        shapes = tuple(motion.modeshape(symbol, y, normalize=False)
+                       for symbol in ("Fx", "Fz"))
+    out = []
+    for shape in shapes:
+        peak = np.max(np.abs(shape))
+        out.append(shape / peak if peak > 0 else np.asarray(shape, float))
+    return tuple(out)
+
+
 def plot_spatial_modes(y: np.ndarray, pod: ModeShapes, field_info: FieldInfo,
                        motion: ForcedMotion, n_show: int = 4,
-                       normalization: Sequence[str] = ()) -> Figure:
+                       normalization: Sequence[str] = (),
+                       shapes: tuple[np.ndarray, np.ndarray] | None = None
+                       ) -> Figure:
     """Leading spatial POD modes with the forced-motion mode shape overlaid.
 
-    For a combined Fx/Fz decomposition the modes are split into their
-    components on separate axes. The modes are unit-norm in the space the POD
-    was computed in; if a normalisation was used it is named in the figure
-    title (the modes are *not* un-normalised).
+    For a combined decomposition the modes are split into their two
+    components (``Fx``/``Fz`` in the blade frame, see ``field_info.labels``)
+    on separate axes. The modes are unit-norm in the space the POD was
+    computed in; if a normalisation was used it is named in the figure title
+    (the modes are *not* un-normalised).
+
+    ``shapes`` are the forced-motion shapes in the components of the frame
+    of the field (:func:`viv_rom.domain.frames.frame_modeshapes`); by default
+    those of the blade frame.
     """
     n_show = min(n_show, pod.modes.shape[1])
+    overlay = _overlay_shapes(y, field_info, motion, shapes)
+    symbols, labels = field_info.symbols, field_info.labels
 
     if field_info.kind == "single":
         fig, ax = plt.subplots(figsize=(7, 5))
@@ -84,29 +110,29 @@ def plot_spatial_modes(y: np.ndarray, pod: ModeShapes, field_info: FieldInfo,
         ax.grid(alpha=.8, zorder=0)
 
         ax_twin = ax.twinx()
-        ax_twin.plot(y, motion.modeshape(field_info.component, y),
+        ax_twin.plot(y, overlay[field_info.index],
                      c="k", ls="--", label="Forced motion modeshape")
         ax_twin.set_ylabel("Forced motion modeshape [-]")
         ax.set_title("Leading POD spatial modes")
     else:  # combined
         fig, (ax, ax2) = plt.subplots(1, 2, figsize=(11, 5), sharex=True)
         for k in range(n_show):
-            phi_x, phi_z = field_info.split(pod.modes[:, k])
+            phi_1, phi_2 = field_info.split(pod.modes[:, k])
             lbl = f"mode {k+1} ({100*pod.energy_frac[k]:.1f}%)"
-            ax.plot(y, phi_x, label=lbl)
-            ax2.plot(y, phi_z, label=lbl)
+            ax.plot(y, phi_1, label=lbl)
+            ax2.plot(y, phi_2, label=lbl)
         ax2.set_xlabel("Spanwise station y [m]")
-        ax2.set_ylabel("Fz-part mode shape [-]")
-        ax2.set_title("Flapwise (Fz) component")
+        ax2.set_ylabel(f"{symbols[1]}-part mode shape [-]")
+        ax2.set_title(f"{labels[1]} component")
         ax2.legend(fontsize=8)
-        ax.set_ylabel("Fx-part mode shape [-]")
-        ax.set_title("Edgewise (Fx) component")
+        ax.set_ylabel(f"{symbols[0]}-part mode shape [-]")
+        ax.set_title(f"{labels[0]} component")
         ax.grid(alpha=.8, zorder=0)
         ax2.grid(alpha=.8, zorder=0)
 
-        for axis, comp in ((ax, "Fx"), (ax2, "Fz")):
+        for axis, shape in zip((ax, ax2), overlay):
             twin = axis.twinx()
-            twin.plot(y, motion.modeshape(comp, y), c="k", ls="--",
+            twin.plot(y, shape, c="k", ls="--",
                       label="Forced motion modeshape")
             twin.set_ylabel("Forced motion modeshape [-]")
 
@@ -216,7 +242,7 @@ def plot_reconstruction(y: np.ndarray, t: np.ndarray, D_full: np.ndarray,
             axes[0, 1].plot(y, fx_rec[:, -1], lw=1, label=f"{r} mode(s)")
             axes[1, 1].plot(y, fz_rec[:, -1], lw=1, label=f"{r} mode(s)")
 
-        for i, comp in enumerate(["Fx", "Fz"]):
+        for i, comp in enumerate(field_info.symbols):
             axes[i, 0].set_xlabel("Time [s]")
             axes[i, 0].set_ylabel(f"Force {comp} [N/m] at specified station")
             axes[i, 0].set_title(f"Reconstruction quality of {comp} "
@@ -239,11 +265,13 @@ def plot_force_orbit(t: np.ndarray, Fx: np.ndarray, Fz: np.ndarray,
                      reconstruct: Callable[[int], np.ndarray],
                      field_info: FieldInfo, station: int = 0,
                      r_values: Sequence[int] = (2, 4)) -> Figure:
-    """Sectional-force orbit (Fx vs. Fz) at one station.
+    """Sectional-force orbit (first vs. second component) at one station.
 
     Overlays the orbit of the original data (coloured by time) with orbits
     reconstructed from truncated POD bases. Requires a POD of the *combined*
-    Fx/Fz field.
+    field. ``Fx`` and ``Fz`` are the two components of the frame of the
+    field (``field_info.split(field)``; the blade-frame edgewise and flapwise
+    forces for the default frame).
 
     Raises
     ------
@@ -267,8 +295,8 @@ def plot_force_orbit(t: np.ndarray, Fx: np.ndarray, Fz: np.ndarray,
         ax.plot(Fx_rec[station, :], Fz_rec[station, :], lw=1.2, alpha=.8,
                 label=f"{r} mode(s)")
 
-    ax.set_xlabel("Fx [N/m] (edgewise)")
-    ax.set_ylabel("Fz [N/m] (flapwise)")
+    ax.set_xlabel(f"{field_info.labels[0]} [N/m]")
+    ax.set_ylabel(f"{field_info.labels[1]} [N/m]")
     ax.set_title(f"Sectional-force orbit at station index {station}")
     ax.set_aspect("equal", adjustable="box")
     ax.legend(fontsize=8, loc="best")

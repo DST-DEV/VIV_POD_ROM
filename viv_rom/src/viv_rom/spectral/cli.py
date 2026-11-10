@@ -8,24 +8,13 @@ from functools import partial
 from viv_rom.cli_common import (add_case_arguments, add_export_arguments,
                                 case_kwargs, export_kwargs,
                                 run_over_sweep, setup_runtime)
-from viv_rom.domain.frames import available_frames
 from viv_rom.spectral.config import SpectralConfig, available_fields
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
     d = SpectralConfig()
-    add_case_arguments(parser)
+    add_case_arguments(parser, d)
     add_export_arguments(parser)
-    parser.add_argument("--frame", choices=available_frames(),
-                        default=d.frame,
-                        help="coordinate frame the forces are rotated into "
-                             "before analysis: 'blade' (Fx/Fz), 'motion' "
-                             "(along/normal to the local motion, "
-                             "fpar/fperp), 'inflow' (along/normal to the "
-                             "free stream, fdrag/flift) or 'rel_inflow' "
-                             "(along/normal to the inflow relative to the "
-                             "moving section, fd_rel/fl_rel) "
-                             "(default: %(default)s)")
     parser.add_argument("--field", choices=available_fields(),
                         default=d.field,
                         help="force component(s) analysed per station; "
@@ -88,7 +77,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
 def build_config(args: argparse.Namespace) -> SpectralConfig:
     phase_mask_db = args.phase_mask_db if not args.no_phase_mask else None
     return SpectralConfig(
-        **case_kwargs(args), frame=args.frame, field=args.field,
+        **case_kwargs(args), field=args.field,
         stations=tuple(args.stations), n_harmonics=args.n_harmonics,
         nperseg=args.nperseg, noverlap=args.noverlap,
         spectrogram_nperseg=args.spectrogram_nperseg,

@@ -99,7 +99,9 @@ def trapezoid_weights(y: np.ndarray) -> np.ndarray:
 
 def work_alignment_weights(y: np.ndarray, motion: ForcedMotion,
                            field_info: FieldInfo,
-                           scaling: np.ndarray | None = None) -> np.ndarray:
+                           scaling: np.ndarray | None = None,
+                           shapes: tuple[np.ndarray, np.ndarray] | None = None
+                           ) -> np.ndarray:
     """Weights ``w`` turning a spatial mode into its work factor.
 
     The fundamental of mode ``k`` with coefficient ``A sin(omega t + phi)``
@@ -125,10 +127,17 @@ def work_alignment_weights(y: np.ndarray, motion: ForcedMotion,
         Layout of the snapshot matrix (single Fx/Fz or combined).
     scaling : ndarray, shape (n_points,), optional
         Normalisation factors applied to the field (default: none).
+    shapes : (ndarray, ndarray), optional
+        The motion shapes ``psi_i(y)`` of the two components of the frame the
+        field is expressed in (:func:`viv_rom.domain.frames.frame_modeshapes`).
+        Default: the edgewise and flapwise mode shapes of ``motion``, i.e.
+        the blade frame.
     """
     q = trapezoid_weights(y)
-    psi = field_info.layout(motion.modeshape("Fx", y, normalize=False),
-                            motion.modeshape("Fz", y, normalize=False))
+    if shapes is None:
+        shapes = (motion.modeshape("Fx", y, normalize=False),
+                  motion.modeshape("Fz", y, normalize=False))
+    psi = field_info.layout(*shapes)
     w = field_info.layout(q, q) * psi
     return w if scaling is None else w / np.asarray(scaling, dtype=float)
 
@@ -250,7 +259,10 @@ def energy_injection_analysis(
     y, t : ndarray
         Section positions and time vector.
     vx, vz : ndarray, shape (n_sections, n_t)
-        Prescribed velocities (e.g. ``ForcedMotion.velocity``).
+        Prescribed velocity in the components of the frame ``field`` is
+        expressed in (the first and second component): in the blade frame
+        ``ForcedMotion.velocity`` for ``x`` and ``z``, otherwise
+        :func:`viv_rom.domain.frames.frame_velocity`.
     tolerance : float
         Accepted aggregated error; ``0.01`` means 99 % accuracy.
     aggregators : sequence of str or callable

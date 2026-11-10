@@ -41,8 +41,9 @@ def _basis_section(result: GlobalPODResult, config: GlobalPODConfig
     b = result.basis
     names = ", ".join(result.normalization_names) or "none"
     lines = [
-        f"--- Global POD summary ({config.parameter} sweep, field = "
-        f"'{config.base.field}', normalization = {names}) ---",
+        f"--- Global POD summary ({config.parameter} sweep, frame = "
+        f"'{config.base.frame_name}', field = '{config.base.field}', "
+        f"normalization = {names}) ---",
         f"{len(result.cases)} simulations, {int(b.n_snapshots.sum())} "
         f"snapshots pooled; centering = {b.centering}, case weighting = "
         f"{b.weighting}, whole periods = {config.whole_periods}",

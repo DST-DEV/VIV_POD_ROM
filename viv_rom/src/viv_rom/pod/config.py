@@ -5,20 +5,37 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from viv_rom.config import CaseConfig
-from viv_rom.pod.core import FIELD_OPTIONS
+from viv_rom.domain.frames import available_components
 from viv_rom.pod.energy_injection import (resolve_aggregators,
                                           resolve_reference)
 from viv_rom.pod.normalization import (RHO_AIR, Normalizer, make_normalizer)
+
+
+def available_fields() -> tuple[str, ...]:
+    """Values of ``PODConfig.field``: the component keys of every registered
+    frame, then ``"combined"``. Which of them is valid depends on the
+    configured frame."""
+    return (*available_components(), "combined")
 
 
 @dataclass
 class PODConfig(CaseConfig):
     """Case selection (see :class:`CaseConfig`) plus POD options.
 
+    The POD is done in the force frame ``frame`` of :class:`CaseConfig`
+    (default ``"blade"``, the blade-root frame of the CFD): the snapshots are
+    the forces rotated into that frame, and so are the spatial modes. The
+    energy-injection and power analyses are frame independent (they rotate
+    the prescribed velocity along).
+
     Attributes
     ----------
-    field : {"fx", "fz", "combined"}
-        Sectional force component(s) to include in the POD.
+    field : str
+        Sectional force component(s) to include in the POD: ``"combined"``
+        (both components of the frame stacked) or the key of one component of
+        the frame: ``"fx"``/``"fz"`` in the blade frame, ``"fpar"``/
+        ``"fperp"`` in the motion frame, ``"fdrag"``/``"flift"`` in the
+        inflow frame, ``"fd_rel"``/``"fl_rel"`` in the relative-inflow frame.
     n_modes_show : int
         Number of leading POD modes to plot/report.
     station_y : float
@@ -73,9 +90,11 @@ class PODConfig(CaseConfig):
 
     def __post_init__(self):
         super().__post_init__()
-        if self.field not in FIELD_OPTIONS:
-            raise ValueError(f"Unknown field option: {self.field!r} "
-                             f"(use one of {FIELD_OPTIONS}).")
+        keys = (*self.frame_instance().labels, "combined")
+        if self.field not in keys:
+            raise ValueError(f"Unknown field option: {self.field!r} for the "
+                             f"{self.frame_name!r} frame "
+                             f"(use one of {keys}).")
         if isinstance(self.normalization, (str, Normalizer)):
             self.normalization = (self.normalization,)
         self.normalization = tuple(self.normalization)

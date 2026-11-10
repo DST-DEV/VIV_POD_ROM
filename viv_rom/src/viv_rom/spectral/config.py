@@ -4,9 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from viv_rom.config import CaseConfig
-from viv_rom.domain.frames import (ForceFrame,
-                                   available_frames, make_frame)
-from viv_rom.domain.motion import FIRST_EDGEWISE_MODE
+from viv_rom.domain.frames import ForceFrame, available_components
 from viv_rom.parameters import SWEEP_PARAMETERS
 from viv_rom.spectral.shedding import (LOCK_IN_BAND, STROUHAL_RANGE,
                                        validate_range)
@@ -14,12 +12,7 @@ from viv_rom.spectral.shedding import (LOCK_IN_BAND, STROUHAL_RANGE,
 
 def available_fields() -> tuple[str, ...]:
     """Component keys of every registered frame, then ``"both"``."""
-    keys: list[str] = []
-    for name in available_frames():
-        for key in make_frame(name, FIRST_EDGEWISE_MODE).labels:
-            if key not in keys:
-                keys.append(key)
-    return (*keys, "both")
+    return (*available_components(), "both")
 
 
 @dataclass
@@ -29,16 +22,11 @@ class SpectralConfig(CaseConfig):
     Attributes
     ----------
     frame : str or ForceFrame
-        Coordinate frame the forces are rotated into before every analysis:
-        ``"blade"`` (the CFD ``Fx``/``Fz``), ``"motion"`` (default; along /
-        normal to the local direction of motion, ``F_par``/``F_perp``),
-        ``"inflow"`` (along / normal to the free stream, ``F_D``/``F_L``;
-        uses the case's pitch and inclination and ``blade_file``),
-        ``"rel_inflow"`` (like ``"inflow"`` but along / normal to the inflow
-        relative to the moving section, ``F_D,rel``/``F_L,rel``; depends on
-        span and time and also uses the wind speed, motion amplitude and
-        forcing frequency), or a
-        :class:`~viv_rom.domain.frames.ForceFrame` instance.
+        Coordinate frame the forces are rotated into before every analysis
+        (the option of :class:`~viv_rom.config.CaseConfig`, all frames are
+        supported; see there). The spectral analysis defaults to
+        ``"motion"`` (along / normal to the local direction of motion,
+        ``F_par``/``F_perp``) rather than ``"blade"``.
     field : str
         Component(s) analysed station-by-station: ``"both"`` or one of the
         frame's keys (``"fx"``/``"fz"`` in the blade frame,
@@ -119,17 +107,6 @@ class SpectralConfig(CaseConfig):
                                              self.strouhal_range)
         self.lock_in_band = validate_range("lock_in_band", self.lock_in_band)
         self.stations = tuple(self.stations)
-
-    def frame_instance(self) -> ForceFrame:
-        """The configured force frame as an object."""
-        if isinstance(self.frame, str):
-            return make_frame(self.frame, self.motion, pitch=self.pitch,
-                              inclination=self.inclination,
-                              blade_file=self.blade_file,
-                              wind_speed=self.wind_speed,
-                              amplitude=self.effective_motion_amplitude,
-                              f_forcing=self.f_forcing)
-        return self.frame
 
     @property
     def default_output_dir(self):

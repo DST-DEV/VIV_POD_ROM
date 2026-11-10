@@ -22,9 +22,15 @@ def sectional_power(field: np.ndarray, field_info: FieldInfo,
     ``(n_points, n_t)``, or ``(n_points, 1)`` for a time-independent field
     such as a mean). For a single-component field only that component's
     work is counted; for a combined field ``p = Fx*vx + Fz*vz``.
+
+    ``vx`` and ``vz`` are the velocity components in the *frame of the
+    field* (the first and second component of ``field_info``; see
+    :func:`viv_rom.domain.frames.frame_velocity`). In the blade frame they
+    are the edgewise and flapwise velocity. The power is the same in every
+    frame.
     """
     if field_info.kind == "single":
-        v = vx if field_info.component == "Fx" else vz
+        v = (vx, vz)[field_info.index]
         return field * v
     fx, fz = field_info.split(field)
     return fx * vx + fz * vz
@@ -101,6 +107,8 @@ def power_correlation_check(y: np.ndarray, t: np.ndarray,
                             r_values: Iterable[int] = (1, 2, 4),
                             work_file: Path | None = None,
                             n_skip: int = 0, n_last: None | int = None,
+                            section_velocity: tuple[np.ndarray, np.ndarray]
+                            | None = None,
                             ) -> PowerCheck:
     """Correlate aerodynamic power with the leading POD temporal coefficients.
 
@@ -146,12 +154,19 @@ def power_correlation_check(y: np.ndarray, t: np.ndarray,
     n_last : None | int, optional
         Number or rows to keep after n_skip when reading the work file.
         If None, keep all rows. Default is None.
+    section_velocity : (ndarray, ndarray), optional
+        The prescribed velocity in the components of the frame ``reconstruct``
+        and ``field_info`` are expressed in, each of shape ``(len(y),
+        len(t))`` (see :func:`viv_rom.domain.frames.frame_velocity`). Default:
+        the blade-frame velocity. ``Fx`` and ``Fz`` stay the blade-frame
+        forces: the total power ``P(t)`` does not depend on the frame.
     """
     vx = motion.velocity(component="x", y=y, t=t, amplitude=amplitude,
                          omega=omega)
     vz = motion.velocity(component="z", y=y, t=t, amplitude=amplitude,
                          omega=omega)
     p_sectional = Fx * vx + Fz * vz  # [W/m]
+    v_field = (vx, vz) if section_velocity is None else section_velocity
     P_total = np.trapezoid(p_sectional, y, axis=0)  # [W]
     mean_power = float(P_total.mean())
 
@@ -165,7 +180,8 @@ def power_correlation_check(y: np.ndarray, t: np.ndarray,
 
     reconstructed = {}
     for r in r_values:
-        p_rec = sectional_power(reconstruct(r), field_info, vx, vz)  # [W/m]
+        p_rec = sectional_power(reconstruct(r), field_info,
+                                *v_field)  # [W/m]
 
         reconstructed[r] = np.trapezoid(p_rec, t, axis=1)
 

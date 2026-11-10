@@ -14,8 +14,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+import numpy as np
 from matplotlib.figure import Figure
 
+from viv_rom.domain.frames import frame_modeshapes
 from viv_rom.domain.motion import ForcedMotion
 from viv_rom.figures import FigureCatalogue
 from viv_rom.pod import plotting
@@ -26,18 +28,26 @@ from viv_rom.pod.results import PODAnalysisResult
 @dataclass(frozen=True, eq=False)
 class FigureContext:
     """What the figures may draw on: the result and the few settings of the
-    run that affect the drawing."""
+    run that affect the drawing.
+
+    ``mode_shapes`` are the forced-motion shapes in the components of the
+    frame of the analysis (``None``: those of the blade frame).
+    """
     result: PODAnalysisResult
     motion: ForcedMotion
     n_modes_show: int
     f_forcing: float
+    mode_shapes: tuple[np.ndarray, np.ndarray] | None = None
 
     @classmethod
     def from_config(cls, result: PODAnalysisResult, config: PODConfig
                     ) -> "FigureContext":
         return cls(result=result, motion=config.motion,
                    n_modes_show=config.n_modes_show,
-                   f_forcing=config.f_forcing)
+                   f_forcing=config.f_forcing,
+                   mode_shapes=frame_modeshapes(
+                       config.frame_instance(), config.motion, result.y,
+                       config.f_forcing))
 
 
 _CATALOGUE: FigureCatalogue[FigureContext] = FigureCatalogue()
@@ -77,7 +87,8 @@ def _spatial_modes(ctx: FigureContext) -> Figure:
     return plotting.plot_spatial_modes(
         y=r.y, pod=r.pod, field_info=r.field_info, motion=ctx.motion,
         n_show=ctx.n_modes_show,
-        normalization=r.preprocessing.normalization_names)
+        normalization=r.preprocessing.normalization_names,
+        shapes=ctx.mode_shapes)
 
 
 @register_figure("03_temporal_coefficients")
@@ -100,8 +111,9 @@ def _reconstruction_check(ctx: FigureContext) -> Figure:
                  when=lambda ctx: ctx.result.field_info.kind == "combined")
 def _force_orbit(ctx: FigureContext) -> Figure:
     r = ctx.result
+    first, second = r.field_info.split(r.field)   # in the analysis frame
     return plotting.plot_force_orbit(
-        t=r.t, Fx=r.Fx, Fz=r.Fz, reconstruct=r.reconstruct,
+        t=r.t, Fx=first, Fz=second, reconstruct=r.reconstruct,
         field_info=r.field_info, station=r.station_index,
         r_values=(2, 4, r.n99))
 

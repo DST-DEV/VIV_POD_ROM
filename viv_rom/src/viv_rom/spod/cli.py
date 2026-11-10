@@ -15,7 +15,7 @@ from viv_rom.spod.weights import available_inner_products
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
     d = SPODConfig()
-    add_case_arguments(parser)
+    add_case_arguments(parser, d, frames=("blade",))   # blade frame only
     add_export_arguments(parser)
     parser.add_argument("--field", choices=("fx", "fz", "combined"),
                         default=d.field, help="force component(s) for SPOD")
