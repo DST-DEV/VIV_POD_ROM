@@ -12,7 +12,7 @@ import numpy as np
 import matplotlib as mpl
 import matplotlib.pyplot as plt
 
-from viv_rom.io.cfd.cfd_reader import HyReader
+from viv_rom.io.cfd.cfd_reader import HyReader, FILE_PATTERNS
 from viv_rom.domain.frames import MotionAlignedFrame
 from viv_rom.domain.motion import FIRST_EDGEWISE_MODE
 
@@ -20,7 +20,8 @@ from viv_rom.domain.motion import FIRST_EDGEWISE_MODE
 # =============================================================================
 # User config
 # =============================================================================
-DATA_DIR = Path("./data/archive_1D")
+DATA_DIR = Path("./data/archive_1D/a01_p85_i50")
+NAMING_SCHEME = "apiu"
 N_SKIP = 200
 PITCH = 85
 INCLINATION = 50
@@ -35,6 +36,8 @@ FIXED_SPLIT_Y = 80
 # window (the single highest peak over all periods).
 PHASE_AVERAGE = True
 
+NORMALIZE_WIND_SPEED = False   # divide energy by U^2
+
 SHARED_COLOR_SCALE = True  # same color limits for both regions
 OUTPUT_DIR = Path(__file__).parent / "results" / "peak_power"
 SAVE_FIGS = True
@@ -48,7 +51,7 @@ cmap_diverging = mpl.colors.LinearSegmentedColormap.from_list(
      "#7f0000", "#d94801", "#fca50a", "#fafda1"], N=256)
 
 case = f"a{AMPLITUDE:02d}_p{PITCH:02d}_i{INCLINATION:02d}"
-OUTPUT_DIR = Path("./results") / case / "wind_sweep" / "data"
+OUTPUT_DIR = Path("./results") / "archive_1D" / case / "wind_sweep" / "data"
 OUTPUT_DIR.mkdir(exist_ok=True)
 
 
@@ -114,6 +117,8 @@ def analyse_speed(reader, wind_speed):
     frame = MotionAlignedFrame(FIRST_EDGEWISE_MODE)
     v_par = frame.transform(y, vx, vz)["fpar"]
     P = data.Fx * vx + data.Fz * vz  # instantaneous power [W/m]
+    if NORMALIZE_WIND_SPEED:
+        P = P / wind_speed**2
 
     # Slice data into full period window
     sl, n_periods = window_slice(t, F_FORCING)
@@ -149,6 +154,7 @@ def analyse_speed(reader, wind_speed):
     # (measured at the station with the largest velocity amplitude)
     phi_v = np.angle(Vh[int(np.argmax(v_amp))])
     theta_c = wrap_deg(np.degrees(omega * t_c + phi_v))
+    theta_c[theta_c <= -90] = 360 + theta_c[theta_c <= -90]
 
     # Peak time per region and spanwise power at that time
     out = {"y": y, "regions": np.array(regions), "n_periods": n_periods,
@@ -170,7 +176,7 @@ def analyse_speed(reader, wind_speed):
 # =============================================================================
 # Sweep
 # =============================================================================
-reader = HyReader(DATA_DIR)
+reader = HyReader(DATA_DIR, file_pattern=FILE_PATTERNS[NAMING_SCHEME])
 speeds = np.asarray(WIND_SPEEDS, dtype=float)
 nU = len(speeds)
 
@@ -214,8 +220,13 @@ print("\nPeak of the regional power "
       f"({'phase-averaged cycle' if PHASE_AVERAGE else 'raw time series'}); "
       "theta = phase rel. to max. velocity")
 print(f"{'U':>4} | {'region 1: y [m]':>16} {tlabel:>8} {'theta':>7} "
-      f"{'P_R,pk [W]':>11} | {'region 2: y [m]':>16} {tlabel:>8} "
-      f"{'theta':>7} {'P_R,pk [W]':>11} | {'dtheta':>7}")
+      f"{'P_R,pk [W / (m/s)^2]':>21}"
+      if NORMALIZE_WIND_SPEED else f"{'P_R,pk [W]':>11}"
+      f" | {'region 2: y [m]':>16} {tlabel:>8} "
+      f"{'theta':>7} "
+      f"{'P_R,pk [W / (m/s)^2]]':>21}"
+      if NORMALIZE_WIND_SPEED else f"{'P_R,pk [W]':>11}"
+      f" | {'dtheta':>7}")
 for i, U in enumerate(speeds):
     if results[i] is None:
         print(f"{U:4g} | skipped")
@@ -244,13 +255,14 @@ for r, ax in enumerate(axes):
     norm = mpl.colors.TwoSlopeNorm(vmin=vmin, vcenter=0, vmax=vmax)
     mesh = ax.pcolormesh(y_ref, speeds, p_peak[:, r, :], shading="nearest",
                          cmap=cmap_diverging, norm=norm)
-    # ax.plot(reg[:, r, 0], speeds, "--", color="lime", lw=1.2,
-    #         label="region limits")
-    # ax.plot(reg[:, r, 1], speeds, "--", color="lime", lw=1.2)
     ax.set_title(f"P(y) at the peak of {REGION_NAMES[r]}")
     ax.set_xlabel("y [m]")
     cbar = fig1.colorbar(mesh, ax=ax, pad=0.02)
-    cbar.set_label("P [W/m]")
+    if NORMALIZE_WIND_SPEED:
+        cbar_label = "P [W/m / (m/s)^2]"
+    else:
+        cbar_label = "P [W/m]"
+    cbar.set_label(cbar_label)
 axes[0].set_ylabel("Wind speed [m/s]")
 axes[0].legend(loc="lower left", fontsize="small")
 fig1.tight_layout()
@@ -261,13 +273,17 @@ for r in range(2):
     axa.plot(speeds, theta[:, r], "o-", label=REGION_NAMES[r])
     axc.plot(speeds, pr_peak[:, r], "o-", label=REGION_NAMES[r])
 axa.set_ylabel("Peak phase [deg] (0 = max. velocity)")
-axa.set_ylim(-190, 190)
-axa.set_yticks(np.arange(-180, 181, 90))
+axa.set_ylim(-90, np.nanmax(theta+10))
+axa.set_yticks(np.arange(-90, 181, 90))
 axb.plot(speeds, dtheta, "ko-")
 axb.axhline(180, color="0.5", ls="--", lw=0.8)
 axb.set_ylabel("|Phase difference| of the peaks [deg]")
 axb.set_ylim(0, 190)
-axc.set_ylabel("Peak regional power [W]")
+if NORMALIZE_WIND_SPEED:
+    axc_ylabel = "Peak regional power [W / (m/s)^2]"
+else:
+    axc_ylabel = "Peak regional power [W]"
+axc.set_ylabel(axc_ylabel)
 for a in (axa, axb, axc):
     a.set_xlabel("Wind speed [m/s]")
     a.grid(True, alpha=0.3)
