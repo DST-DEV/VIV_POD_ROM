@@ -99,15 +99,16 @@ SWEEP_MODE = SweepMode.ALL
 # Values of the swept parameter
 SWEEP_VALUES: dict[Sweep, list[float]] = {
     Sweep.WIND_SPEED: list(range(8, 23)),
-    Sweep.PITCH: [75, 80, 85, 90, 95, 100, 105],
-    Sweep.INCLINATION: [0, 10, 20, 30, 40, 50, 60],
+    Sweep.PITCH: [70, 80, 90, 100, 110],
+    # Sweep.PITCH: [75, 80, 85, 90, 95, 100, 105],
+    Sweep.INCLINATION: [10, 20, 30, 40, 50, 60, 80],
 }
 
 # Fixed parameters (the entry of the swept parameter is ignored)
 BASE_PARAMS: dict[str, float] = dict(
     amplitude=.5,
-    pitch=90,
-    inclination=50,
+    pitch=85,
+    inclination=60,
     wind_speed=18,
 )
 
@@ -135,7 +136,7 @@ PER_PERIOD = 1/(DT*F_FORCING)
 N_SKIP = int(np.floor(N_SKIP_PERIODS * PER_PERIOD))  # Time steps to skip
 
 NORMALIZE_WIND_SPEED = True   # divide forces / energies by U^2
-UNWRAP_PHASE = False
+UNWRAP_PHASE = True
 ABSCISSA_COORD = AbcissaType.SPAN_POS
 RED_VEL_AXIS_MAX = 50
 CHAR_LENGTH = CharacteristicLength.PROJECTED_CHORD
@@ -192,10 +193,19 @@ def fixed_tag(sweep: Sweep) -> str:
     return "_".join(parts)
 
 
-def output_root(sweep: Sweep) -> Path:
-    return Path(__file__).parent / "results" \
-        / DATA_DIRS[sweep].relative_to(DATA_DIR) / f"{sweep.key}_sweep" \
-        / fixed_tag(sweep)
+def output_root(sweep: Sweep, config: PODConfig) -> Path:
+    if sweep is Sweep.WIND_SPEED:
+        ws = "_uXX"
+    else:
+        ws = f"_u{config.wind_speed:02g}"
+    path = Path(__file__).parent / "results" \
+        / DATA_DIRS[sweep].relative_to(DATA_DIR) \
+        / f"{sweep.key}_sweep" \
+        / (config.masked_case(sweep.key) + ws)
+    # return Path(__file__).parent / "results" \
+    #     / DATA_DIRS[sweep].relative_to(DATA_DIR) / f"{sweep.key}_sweep" \
+    #     / fixed_tag(sweep)
+    return path
 
 
 def make_configs(sweep: Sweep, values: list[float]):
@@ -486,7 +496,9 @@ def plot_sectional_energy_overlayed(ctx: PlotContext,
                 c=cmap(ctx.norm(v)), label=_fmt(v), zorder=1)
     ax.set_xlabel(ABSCISSA_COORD.value)
     _set_red_vel_xlim(ax)
-    ax.set_ylabel("Sectional energy injection [J/m]")
+    ylabel = "Sectional energy injection [J/m"
+    ylabel = ylabel + " / (m/s)^2]" if NORMALIZE_WIND_SPEED else ylabel + "]"
+    ax.set_ylabel(ylabel)
     ax.set_title("Sectional aerodynamic energy injection")
     ax.grid(alpha=.8, zorder=0)
     ax.legend(title=ctx.sweep.label, fontsize=8, loc="upper left",
@@ -507,7 +519,10 @@ def plot_sectional_energy_pcolormesh(ctx: PlotContext,
     pcm = ax.pcolormesh(X, Y, Z, shading="auto", cmap=cmap_diverging,
                         norm=mpl.colors.TwoSlopeNorm(vcenter=0))
     _set_red_vel_xlim(ax)
-    fig.colorbar(pcm, ax=ax).set_label("Sectional energy injection [J/m]")
+    cbar_label = "Sectional energy injection [J/m"
+    cbar_label = cbar_label + " / (m/s)^2]" if NORMALIZE_WIND_SPEED \
+        else cbar_label + "]"
+    fig.colorbar(pcm, ax=ax).set_label(cbar_label)
     ax.set_xlabel(ABSCISSA_COORD.value)
     ax.set_ylabel(ctx.sweep.label)
     ax.set_title("Sectional aerodynamic energy injection")
@@ -722,13 +737,15 @@ def main():
             raise OSError("No matching cases found.")
     else:
         raise ValueError("Invalid sweep mode")
-    root = output_root(sweep)
+
+    pod_cfgs, spec_cfgs = make_configs(sweep, values)
+
+    root = output_root(sweep, pod_cfgs[values[0]])
     pod_dir, spec_dir = root / "pod", root / "spectral"
     pod_dir.mkdir(parents=True, exist_ok=True)
     spec_dir.mkdir(parents=True, exist_ok=True)
     print(f"{sweep.key} sweep {values}\nresults in {root}")
 
-    pod_cfgs, spec_cfgs = make_configs(sweep, values)
     pod_res, spec_res = compute_all(root, pod_cfgs, spec_cfgs)
 
     ctx = build_context(sweep, values, pod_res[values[0]].y)
