@@ -318,8 +318,8 @@ class InflowAlignedFrame:
 
     def transform(self, y, Fx, Fz):
         dx, dz = self.direction
-        return {"fdrag": Fx * dx - Fz * dz,
-                "flift": -Fx * dz - Fz * dx}
+        return {"fdrag": Fx * dx + Fz * dz,
+                "flift": -Fx * dz + Fz * dx}
 
     # Local flow quantities
     @property
@@ -439,9 +439,10 @@ class RelativeInflowFrame:
     def relative_velocity(self, y, t) -> tuple[np.ndarray, np.ndarray]:
         """Air velocity relative to the section, ``(w_x, w_z)`` [m/s]."""
         dx, dz = self.inflow.direction
-        un = self.wind_speed
+        un = self.wind_speed * np.cos(self.inflow.inclination)
         vx, vz = self.section_velocity(y, t)
-        return un * dx - vx, un * dz - vz
+        wx, wz = un * dx - vx, un * dz - vz
+        return wx, wz
 
     def relative_speed(self, y, t) -> np.ndarray:
         """Magnitude of the relative velocity [m/s], ``(n_stations, n_t)``."""
@@ -470,7 +471,7 @@ class RelativeInflowFrame:
                 f"({np.size(y)}, {t.size}), got {Fx.shape} and {Fz.shape}.")
         phi = self.flow_angle(y, t)
         c, s = np.cos(phi), np.sin(phi)
-        return {"fd_rel": -Fx * c - Fz * s,
+        return {"fd_rel": Fx * c + Fz * s,
                 "fl_rel": -Fx * s + Fz * c}
 
     # Local flow quantities (geometry)
@@ -479,7 +480,7 @@ class RelativeInflowFrame:
         ``(n_stations, n_t)``, wrapped to ``(-pi, pi]``."""
         theta_c = self.inflow.convention.chord_angle(
             self.inflow.geometry.twist_at(y))
-        return wrap_angle(self.flow_angle(y, t) - theta_c[:, None])
+        return wrap_angle(self.flow_angle(y, t) + theta_c[:, None])
 
     def projected_width(self, y, t) -> np.ndarray:
         """``D(y, t) = c(y) |sin alpha_eff(y, t)|`` [m]."""
