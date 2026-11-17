@@ -157,6 +157,17 @@ class PODResult:
         return int(np.searchsorted(self.cum_energy, threshold) + 1)
 
 
+def modes_within_tolerance(curve: np.ndarray, tolerance: float
+                           ) -> int | None:
+    """Smallest ``r`` with ``curve[r] <= tolerance`` (``None`` if never met).
+
+    ``curve[r]`` is an error after ``r`` modes (``curve[0]``: no mode), so the
+    result is a number of modes. Shared by every "modes required" criterion.
+    """
+    ok = np.flatnonzero(np.asarray(curve) <= tolerance)
+    return int(ok[0]) if ok.size else None
+
+
 def build_field_matrix(Fx: np.ndarray, Fz: np.ndarray, mode: str, *,
                        keys: tuple[str, str] = BLADE_KEYS,
                        labels: tuple[str, str] = BLADE_LABELS

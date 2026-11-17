@@ -74,7 +74,8 @@ def project_onto_basis(case: CaseSnapshots, basis: GlobalBasis,
 def project(case: CaseSnapshots, basis: GlobalBasis,
             options: DiagnosticsOptions | None = None) -> CaseProjection:
     """Project a simulation onto ``basis`` and attach the requested
-    diagnostics (energy injection, harmonic phases, local reference).
+    diagnostics (energy injection, harmonic phases, force error, local
+    reference).
 
     The simulation need not have been used to fit the basis.
     """
@@ -89,11 +90,16 @@ def project(case: CaseSnapshots, basis: GlobalBasis,
     if options.phases is not None:
         phases = diagnostics.harmonic_phases_of(
             case, projection.pod.time_coeff, options.phases)
+    force = None
+    if options.force is not None:
+        force = diagnostics.force_error_of(
+            case, projection.pod, projection.preprocessing, options.force)
     local = None
     if options.local_reference:
-        local = diagnostics.local_reference(case, options.energy)
+        local = diagnostics.local_reference(case, options.energy,
+                                            options.force)
     return dataclasses.replace(projection, energy=energy, phases=phases,
-                               local=local)
+                               force=force, local=local)
 
 
 def project_case(case: CaseSnapshots, basis: GlobalBasis,

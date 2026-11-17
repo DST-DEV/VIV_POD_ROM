@@ -4,9 +4,7 @@ The sectional power transferred from the flow to the prescribed motion is
 ``p(y, t) = Fx*vx + Fz*vz`` and the energy injected per unit span over the
 analysed window is ``E(y) = integral p(y, t) dt`` [J/m].
 
-Both ``p`` and the integral are linear in the force field, and so is the
-POD (and the optional normalisation, once undone). The energy of any
-truncated reconstruction therefore decomposes exactly::
+ The energy of any truncated reconstruction decomposes to::
 
     E_rec(y; r) = E_mean(y) + sum_{k=1..r} E_k(y)
 
@@ -23,12 +21,22 @@ The number of modes required is the smallest ``r`` with ``m(r) <= tol``
 span (``reference="peak"``, robust where ``E_j`` crosses zero) or the local
 ``|E_j|`` (``reference="local"``).
 
+Besides these station-wise metrics there are *span metrics*, which judge a
+quantity of the whole span instead of every station. Built in:
+
+    total           m(r)   = |W_rec(r) - W| / |W|,   W = integral E(y) dy
+
+the error of the span-integrated energy injection (the work on the blade).
+Station errors of opposite sign cancel in it. It is ill-conditioned where
+``W`` is close to zero.
+
 Extension points: the *aggregator* (any callable
-``station_errors -> float``) and the *reference* (any callable
+``station_errors -> float``), the *span metric* (any callable
+``(E_rec, E, y) -> errors per truncation``) and the *reference* (any callable
 ``E -> array broadcastable to E``) are plain strategies passed in as callables
 or by the name they are registered under (:func:`register_aggregator`,
-:func:`register_reference`); the model of the field only has to satisfy
-:class:`FieldModel`.
+:func:`register_span_metric`, :func:`register_reference`); the model of the
+field only has to satisfy :class:`FieldModel`.
 """
 from __future__ import annotations
 
@@ -38,25 +46,43 @@ from typing import Callable, Protocol, Sequence
 import numpy as np
 
 from viv_rom.domain.motion import ForcedMotion
-from viv_rom.pod.core import FieldInfo
+from viv_rom.pod.core import FieldInfo, modes_within_tolerance
 from viv_rom.pod.power import sectional_power
 from viv_rom.registry import Registry
 
 StationErrorAggregator = Callable[[np.ndarray], float]
 ErrorReference = Callable[[np.ndarray], np.ndarray]
+#: ``(E_rec, E, y) -> errors``: the error of every truncation
+#: (``E_rec`` has shape ``(n_truncations, n_sections)``) as one number each.
+#: The common form of all metrics of the analysis.
+EnergyErrorMetric = Callable[[np.ndarray, np.ndarray, np.ndarray], np.ndarray]
 
 #: How the per-station errors are combined into one number.
 AGGREGATORS: Registry[StationErrorAggregator] = Registry("aggregator")
+#: Metrics of a quantity of the whole span (not built from station errors).
+SPAN_METRICS: Registry[EnergyErrorMetric] = Registry("span metric")
 #: The scale the per-station errors are divided by.
 REFERENCES: Registry[ErrorReference] = Registry("reference")
 
 register_aggregator = AGGREGATORS.register
+register_span_metric = SPAN_METRICS.register
 register_reference = REFERENCES.register
 
 
 def available_aggregators() -> tuple[str, ...]:
-    """Names accepted for ``energy_error_metrics``."""
+    """Names of the station-error aggregators."""
     return AGGREGATORS.names()
+
+
+def available_span_metrics() -> tuple[str, ...]:
+    """Names of the span metrics."""
+    return SPAN_METRICS.names()
+
+
+def available_metrics() -> tuple[str, ...]:
+    """Names accepted for ``energy_error_metrics``: the aggregators, then the
+    span metrics."""
+    return (*AGGREGATORS.names(), *SPAN_METRICS.names())
 
 
 def available_references() -> tuple[str, ...]:
@@ -70,6 +96,41 @@ AGGREGATORS.add("max", lambda e: float(np.max(e)))
 
 REFERENCES.add("peak", lambda E: np.max(np.abs(E)))
 REFERENCES.add("local", lambda E: np.abs(E))
+
+
+def station_errors(reconstructed: np.ndarray, original: np.ndarray,
+                   reference: ErrorReference) -> np.ndarray:
+    """Station errors ``e_j = |E_rec_j - E_j| / ref_j`` (same shape as
+    ``reconstructed``)."""
+    return np.abs(reconstructed - original) / reference(original)
+
+
+@dataclass(frozen=True)
+class StationErrorMetric:
+    """An :data:`EnergyErrorMetric` built from the station errors: they are
+    scaled by ``reference`` and combined over the span by ``aggregate``."""
+    aggregate: StationErrorAggregator
+    reference: ErrorReference
+
+    def __call__(self, reconstructed: np.ndarray, original: np.ndarray,
+                 y: np.ndarray) -> np.ndarray:
+        errors = station_errors(reconstructed, original, self.reference)
+        return np.array([self.aggregate(e) for e in errors])
+
+
+@register_span_metric("total")
+def total_energy_error(reconstructed: np.ndarray, original: np.ndarray,
+                       y: np.ndarray) -> np.ndarray:
+    """Relative error of the span-integrated energy injection,
+    ``|W_rec - W| / |W|`` with ``W = integral E(y) dy``.
+
+    ``inf`` (never within a tolerance) if the raw field injects no net
+    energy.
+    """
+    total = np.trapezoid(original, y)
+    deviation = np.abs(np.trapezoid(reconstructed, y, axis=1) - total)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.where(total != 0, deviation / np.abs(total), np.inf)
 
 
 class FieldModel(Protocol):
@@ -160,6 +221,29 @@ def resolve_reference(spec: str | ErrorReference) -> ErrorReference:
     return spec if callable(spec) else REFERENCES.get(spec)
 
 
+def resolve_metrics(spec: Sequence[str | StationErrorAggregator],
+                    reference: str | ErrorReference = "peak"
+                    ) -> dict[str, EnergyErrorMetric]:
+    """Map metric names or aggregator callables to ``{label: metric}``.
+
+    A name is looked up among the span metrics (``SPAN_METRICS``) and then
+    among the aggregators (``AGGREGATORS``); an aggregator (by name or as a
+    callable) becomes a :class:`StationErrorMetric` with ``reference``. The
+    order of ``spec`` is kept.
+    """
+    ref_fn = resolve_reference(reference)
+    out: dict[str, EnergyErrorMetric] = {}
+    for item in spec:
+        if isinstance(item, str) and item in SPAN_METRICS:
+            out[item] = SPAN_METRICS[item]
+        else:
+            (label, aggregate), = resolve_aggregators((item,)).items()
+            out[label] = StationErrorMetric(aggregate, ref_fn)
+    if not out:
+        raise ValueError("At least one error metric is required.")
+    return out
+
+
 @dataclass(frozen=True, eq=False)
 class EnergyInjection:
     """Result of :func:`energy_injection_analysis`.
@@ -177,7 +261,7 @@ class EnergyInjection:
         Station errors ``e_j(r)``; row ``r`` uses the mean plus ``r`` modes
         (row 0: mean only).
     curves : dict of {str: ndarray, shape (n_modes + 1,)}
-        Aggregated error ``m(r)`` per aggregator.
+        Error ``m(r)`` per metric (station-error aggregator or span metric).
     n_required : dict of {str: int or None}
         Smallest ``r`` with ``m(r) <= tolerance`` (``None`` if never met).
     tolerance : float
@@ -266,7 +350,9 @@ def energy_injection_analysis(
     tolerance : float
         Accepted aggregated error; ``0.01`` means 99 % accuracy.
     aggregators : sequence of str or callable
-        How the per-station errors are combined (names in ``AGGREGATORS``).
+        The error metrics: how the per-station errors are combined (names in
+        ``AGGREGATORS`` or callables) and/or span metrics (names in
+        ``SPAN_METRICS``, e.g. ``"total"``); see :func:`resolve_metrics`.
     reference : str or callable
         Per-station error scale (``"peak"`` or ``"local"``).
     max_modes : int, optional
@@ -274,8 +360,8 @@ def energy_injection_analysis(
     """
     if tolerance < 0:
         raise ValueError("tolerance must be non-negative.")
-    aggs = resolve_aggregators(aggregators)
     ref_fn = resolve_reference(reference)
+    metrics = resolve_metrics(aggregators, ref_fn)
     n_modes = model.n_modes if max_modes is None else min(max_modes,
                                                           model.n_modes)
 
@@ -288,16 +374,16 @@ def energy_injection_analysis(
 
     cumulative = np.vstack([np.zeros_like(original),
                             np.cumsum(modes, axis=0)])
-    errors = np.abs(mean_part + cumulative - original) / ref_fn(original)
+    reconstructed = mean_part + cumulative
+    errors = station_errors(reconstructed, original, ref_fn)
 
-    curves = {name: np.array([agg(e) for e in errors])
-              for name, agg in aggs.items()}
-    n_required = {}
-    for name, curve in curves.items():
-        ok = np.flatnonzero(curve <= tolerance)
-        n_required[name] = int(ok[0]) if ok.size else None
+    y = np.asarray(y)
+    curves = {name: metric(reconstructed, original, y)
+              for name, metric in metrics.items()}
+    n_required = {name: modes_within_tolerance(curve, tolerance)
+                  for name, curve in curves.items()}
 
-    return EnergyInjection(y=np.asarray(y), original=original,
+    return EnergyInjection(y=y, original=original,
                            mean_part=mean_part, modes=modes, errors=errors,
                            curves=curves, n_required=n_required,
                            tolerance=tolerance)

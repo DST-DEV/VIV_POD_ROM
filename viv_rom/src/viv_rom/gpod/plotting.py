@@ -14,6 +14,10 @@ from matplotlib import cm, colors
 from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
 
+from typing import Sequence
+
+from viv_rom.gpod.comparison import (ModeCountCriterion, force_metric_label,
+                                     mode_count_criteria, space_label)
 from viv_rom.gpod.config import parameter_label
 from viv_rom.gpod.diagnostics import coefficient_spectrum
 from viv_rom.gpod.results import (GlobalPODResult, LeaveOneOutResult,
@@ -32,71 +36,93 @@ def _value_colors(values: np.ndarray):
 def plot_error_curves(result: GlobalPODResult,
                       loo: LeaveOneOutResult | None = None,
                       n_show: int = 20) -> Figure:
-    """Relative fluctuation error of every simulation versus modes kept.
+    """Relative error of the force fluctuation of every simulation versus
+    the modes kept.
 
-    Left: simulations projected onto the basis they helped build. Right (if
-    ``loo`` is given): each simulation projected onto the basis fitted
-    *without* it -- the honest measure for an unseen simulation.
+    One row per error space: the normalised space the POD is computed in and,
+    if a normalisation is applied, physical units (N/m). Left: simulations
+    projected onto the basis they helped build. Right (if ``loo`` is given):
+    each simulation projected onto the basis fitted *without* it -- the
+    honest measure for an unseen simulation.
     """
-    panels = [("In-sample (basis fitted to all simulations)",
-               result.relative_error, result.values)]
+    panels = [("In-sample (basis fitted to all simulations)", result)]
     if loo is not None:
-        panels.append(("Leave-one-out (basis without the simulation)",
-                       loo.relative_error, loo.values))
-    fig, axes = plt.subplots(1, len(panels), figsize=(5.8 * len(panels), 4.4),
-                             sharey=True, squeeze=False)
+        panels.append(("Leave-one-out (basis without the simulation)", loo))
+    spaces = result.error_spaces
+    fig, axes = plt.subplots(len(spaces), len(panels),
+                             figsize=(5.8 * len(panels), 4.0 * len(spaces)),
+                             sharex=True, sharey="row", squeeze=False)
     cols, mappable = _value_colors(result.values)
-    for ax, (title, err, values) in zip(axes[0], panels):
-        n = min(n_show, err.shape[1])
-        r = np.arange(1, n + 1)
-        for c, e in zip(cols, err):
-            ax.semilogy(r, np.maximum(e[:n], 1e-16), color=c, lw=1.2)
+    for row, space in zip(axes, spaces):
+        for ax, (title, projections) in zip(row, panels):
+            err = projections.force_error(space)[:, 1:]    # r = 1, 2, ...
+            n = min(n_show, err.shape[1])
+            r = np.arange(1, n + 1)
+            for c, e in zip(cols, err):
+                ax.semilogy(r, np.maximum(e[:n], 1e-16), color=c, lw=1.2)
+            ax.set_title(f"{title}\n{space_label(space)}", fontsize=10)
+            ax.grid(alpha=.8, zorder=0)
+            ax.set_xticks(r[::max(1, n // 10)])
+        row[0].set_ylabel(
+            f"{force_metric_label(result.error_metric).capitalize()}"
+            f"\n({space_label(space)})")
+    for ax in axes[-1]:
         ax.set_xlabel("Number of global modes r")
-        ax.set_title(title, fontsize=10)
-        ax.grid(alpha=.8, zorder=0)
-        ax.set_xticks(r[::max(1, n // 10)])
-    axes[0, 0].set_ylabel(r"Relative error $\|D' - D'_r\| / \|D'\|$")
     fig.colorbar(mappable, ax=axes.ravel().tolist(),
                  label=parameter_label(result.parameter))
     return fig
 
 
+def _criterion_rows(criteria: Sequence[ModeCountCriterion]
+                    ) -> list[list[ModeCountCriterion]]:
+    """Criteria grouped into the rows of the figure: one row per quantity
+    and error space (the part of the key before the metric)."""
+    rows: dict[str, list[ModeCountCriterion]] = {}
+    for c in criteria:
+        rows.setdefault(c.key.rsplit("/", 1)[0], []).append(c)
+    return list(rows.values())
+
+
 def plot_modes_required(result: GlobalPODResult,
-                        loo: LeaveOneOutResult | None = None) -> Figure:
+                        loo: LeaveOneOutResult | None = None,
+                        criteria: Sequence[ModeCountCriterion] | None = None
+                        ) -> Figure:
     """Modes needed per simulation: global basis versus its own local POD.
 
-    Left: modes for 99 % of the fluctuation energy. Right: modes for the
-    configured energy-injection tolerance.
+    One panel per criterion (see
+    :func:`~viv_rom.gpod.comparison.mode_count_criteria`): the reconstruction
+    of the force field, per error space (rows) and error metric (columns),
+    and of the energy injection, per error metric. A simulation that does
+    not reach the tolerance has no marker.
+
+    ``criteria`` default to all that were analysed.
     """
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11, 4))
+    if criteria is None:
+        criteria = mode_count_criteria(result, loo)
+    rows = _criterion_rows(criteria)
+    n_cols = max(len(row) for row in rows)
+    fig, axes = plt.subplots(len(rows), n_cols, squeeze=False, sharex=True,
+                             figsize=(5.5 * n_cols, 3.6 * len(rows)))
     v = result.values
-
-    n99 = result.n99_cases
-    ax1.plot(v, np.where(n99 < 0, np.nan, n99), "o-", label="global basis")
-    if result.has_local:
-        ax1.plot(v, result.local_n99, "s--", label="local POD")
-    ax1.set_title("Modes for 99 % of the fluctuation energy", fontsize=10)
-
-    ne = result.energy_modes_required()
-    if np.any(ne >= 0) or result.has_local:
-        ax2.plot(v, np.where(ne < 0, np.nan, ne), "o-", label="global basis")
-        if result.has_local:
-            nl = result.local_energy_modes_required()
-            ax2.plot(v, np.where(nl < 0, np.nan, nl), "s--",
-                     label="local POD")
-        if loo is not None:
-            nlo = loo.energy_modes_required()
-            if np.any(nlo >= 0):
-                ax2.plot(v, np.where(nlo < 0, np.nan, nlo), "^:",
-                         label="global, leave-one-out")
-    ax2.set_title("Modes for the energy-injection tolerance", fontsize=10)
-
-    for ax in (ax1, ax2):
+    for ax_row, row in zip(axes, rows):
+        for ax, c in zip(ax_row, row):
+            for counts, style, label in (
+                    (c.global_basis, "o-", "global basis"),
+                    (c.local, "s--", "local POD"),
+                    (c.leave_one_out, "^:", "global, leave-one-out")):
+                if counts is not None:
+                    ax.plot(v, np.where(counts < 0, np.nan, counts), style,
+                            label=label)
+            ax.set_title(c.title, fontsize=10)
+            ax.set_ylabel("Number of modes")
+            ax.yaxis.set_major_locator(plt.MaxNLocator(integer=True))
+            ax.grid(alpha=.8, zorder=0)
+            ax.legend(fontsize=8)
+            ax.set_ylim(bottom=0)
+        for ax in ax_row[len(row):]:
+            ax.set_visible(False)
+    for ax in axes[-1]:
         ax.set_xlabel(parameter_label(result.parameter))
-        ax.set_ylabel("Number of modes")
-        ax.grid(alpha=.8, zorder=0)
-        ax.legend(fontsize=8)
-        ax.set_ylim(bottom=0)
     fig.tight_layout()
     return fig
 
@@ -117,6 +143,41 @@ def plot_mode_share(result: GlobalPODResult, n_show: int = 10) -> Figure:
                  fontsize=10)
     fig.colorbar(im, ax=ax, label="[%]")
     fig.tight_layout()
+    return fig
+
+
+def plot_mode_ownership(result: GlobalPODResult, n_show: int = 4) -> Figure:
+    """Share of each simulation in the energy of the leading global modes.
+
+    One marker per simulation and mode (see
+    :attr:`~viv_rom.gpod.results.GlobalPODResult.mode_ownership`); within a
+    mode the simulations are spread out slightly in the order of the sweep.
+    A mode shared by all simulations has its markers near the dashed line
+    (equal shares); a mode with one marker far above it belongs to that
+    simulation alone, i.e. it is a case-specific structure that only adds to
+    the size of the global basis.
+    """
+    share = result.mode_ownership[:, :n_show]
+    n_cases, n = share.shape
+    cols, mappable = _value_colors(result.values)
+    offsets = np.linspace(-0.3, 0.3, n_cases) if n_cases > 1 else [0.0]
+
+    fig, ax = plt.subplots(figsize=(max(6.0, 1.1 * n + 3.0), 4.4))
+    for share_i, color, dx in zip(share, cols, offsets):
+        ax.scatter(np.arange(1, n + 1) + dx, 100 * share_i, color=color,
+                   s=32, edgecolors="k", linewidths=.5, zorder=3)
+    ax.axhline(100 / n_cases, color="gray", ls="--", lw=1, zorder=2,
+               label=f"equal shares ({100 / n_cases:.1f} %)")
+    ax.set_xticks(range(1, n + 1))
+    ax.set_xlim(0.5, n + 0.5)
+    ax.set_ylim(0, max(100 * share.max() * 1.1, 2 * 100 / n_cases))
+    ax.set_xlabel("Global mode")
+    ax.set_ylabel("Share of the mode's energy [%]")
+    ax.set_title("Mode ownership: share of each simulation in the energy "
+                 "of a global mode", fontsize=10)
+    ax.grid(alpha=.8, zorder=0)
+    ax.legend(fontsize=8)
+    fig.colorbar(mappable, ax=ax, label=parameter_label(result.parameter))
     return fig
 
 

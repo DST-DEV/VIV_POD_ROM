@@ -24,6 +24,7 @@ from viv_rom.domain.frames import frame_modeshapes
 from viv_rom.domain.motion import ForcedMotion
 from viv_rom.figures import FigureCatalogue, FigureSpec
 from viv_rom.gpod import plotting
+from viv_rom.gpod.comparison import mode_count_criteria
 from viv_rom.gpod.config import GlobalPODConfig
 from viv_rom.gpod.results import GlobalPODResult, LeaveOneOutResult
 from viv_rom.pod import plotting as pod_plotting
@@ -39,7 +40,8 @@ class FigureContext:
 
     ``mode_shapes`` are the forced-motion shapes in the components of the
     analysis frame, for the case of ``config.base`` (``None``: those of the
-    blade frame).
+    blade frame). ``energy_metrics`` are the energy-injection metrics of the
+    "modes required" comparison (``None``: all that were analysed).
     """
     result: GlobalPODResult
     loo: LeaveOneOutResult | None
@@ -47,6 +49,7 @@ class FigureContext:
     n_modes_show: int
     f_forcing: float
     mode_shapes: tuple[np.ndarray, np.ndarray] | None = None
+    energy_metrics: tuple[str, ...] | None = None
 
     @classmethod
     def from_config(cls, result: GlobalPODResult, config: GlobalPODConfig,
@@ -56,7 +59,8 @@ class FigureContext:
                    n_modes_show=base.n_modes_show, f_forcing=base.f_forcing,
                    mode_shapes=frame_modeshapes(
                        base.frame_instance(), base.motion, result.y,
-                       base.f_forcing))
+                       base.f_forcing),
+                   energy_metrics=config.energy_comparison_metrics)
 
 
 _CATALOGUE: FigureCatalogue[FigureContext] = FigureCatalogue()
@@ -106,7 +110,9 @@ def _reconstruction_error(ctx: FigureContext) -> Figure:
 
 @register_figure("04_modes_required")
 def _modes_required(ctx: FigureContext) -> Figure:
-    return plotting.plot_modes_required(ctx.result, ctx.loo)
+    return plotting.plot_modes_required(
+        ctx.result, ctx.loo,
+        mode_count_criteria(ctx.result, ctx.loo, ctx.energy_metrics))
 
 
 @register_figure("05_mode_share")
@@ -140,3 +146,8 @@ def _temporal_spectra(ctx: FigureContext) -> Figure:
     return plotting.plot_temporal_spectra(ctx.result,
                                           n_show=ctx.n_modes_show,
                                           f_forcing=ctx.f_forcing)
+
+
+@register_figure("10_mode_ownership")
+def _mode_ownership(ctx: FigureContext) -> Figure:
+    return plotting.plot_mode_ownership(ctx.result, ctx.n_modes_show)

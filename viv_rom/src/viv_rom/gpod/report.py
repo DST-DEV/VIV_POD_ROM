@@ -6,34 +6,40 @@ touching the others.
 """
 from __future__ import annotations
 
+from typing import Sequence
+
+import numpy as np
+
+from viv_rom.gpod.comparison import (ModeCountCriterion, force_metric_label,
+                                     mode_count_criteria, ownership_summary,
+                                     space_label)
 from viv_rom.gpod.config import GlobalPODConfig
 from viv_rom.gpod.results import GlobalPODResult, LeaveOneOutResult
+
+#: Numbers of modes the error tables are evaluated at.
+_ERROR_RANKS = (1, 2, 4)
+_LOO_ERROR_RANKS = (1, 2, 4, 8)
 
 
 def summary_text(result: GlobalPODResult, config: GlobalPODConfig,
                  loo: LeaveOneOutResult | None = None) -> str:
     """The summary printed by ``viv gpod`` and saved as ``gpod_summary.txt``.
     """
-    metric = _energy_metric(result)
     lines = _basis_section(result, config)
-    lines += _case_section(result, config, metric)
+    lines += _case_section(result, config)
+    lines += _mode_count_section(
+        mode_count_criteria(result, loo, config.energy_comparison_metrics),
+        result, config)
+    lines += _ownership_section(result, config)
     if result.angles is not None:
         lines += _angle_section(result)
     if loo is not None:
-        lines += _loo_section(loo, config, metric)
+        lines += _loo_section(loo, config)
     return "\n".join(lines)
 
 
-def _fmt_modes(n: int) -> str:
-    return "-" if n < 0 else str(n)
-
-
-def _energy_metric(result: GlobalPODResult) -> str | None:
-    """The energy-error aggregator the tables report (the first one)."""
-    for c in result.cases:
-        if c.energy is not None:
-            return next(iter(c.energy.n_required))
-    return None
+def _fmt_modes(n: int | None) -> str:
+    return "-" if n is None or n < 0 else str(n)
 
 
 def _basis_section(result: GlobalPODResult, config: GlobalPODConfig
@@ -60,44 +66,112 @@ def _basis_section(result: GlobalPODResult, config: GlobalPODConfig
     return lines
 
 
-def _case_section(result: GlobalPODResult, config: GlobalPODConfig,
-                  metric: str | None) -> list[str]:
-    lines = ["", "--- Per simulation (errors relative to the fluctuation "
-             "energy, normalised space) ---"]
-    head = (f"{config.parameter[:10]:>10} {'snaps':>6} {'periods':>8} "
-            f"{'err r=1':>9} {'err r=2':>9} {'err r=4':>9} "
-            f"{'n99 glob':>9}")
-    if result.has_local:
-        head += f" {'n99 loc':>8}"
-    if metric:
-        head += f" {'E glob':>7}"
-        if result.has_local:
-            head += f" {'E loc':>6}"
-    lines.append(head)
-    err = result.relative_error
-    n99, e_g = result.n99_cases, result.energy_modes_required(metric)
-    n99_l = result.local_n99 if result.has_local else None
-    e_l = result.local_energy_modes_required(metric) \
-        if result.has_local else None
+def _error_table(lead_head: str, lead_cells: Sequence[str], projections,
+                 ranks: Sequence[int]) -> list[str]:
+    """Force error of every simulation after ``ranks`` modes, one block of
+    columns per error space."""
+    spaces = projections.error_spaces
+    errors = {s: projections.force_error(s) for s in spaces}
+    width = 10 * len(ranks)
+    lines = []
+    if len(spaces) > 1:
+        lines.append(" " * len(lead_head) + "".join(
+            f"{space_label(s):>{width}}" for s in spaces))
+    lines.append(lead_head + "".join(
+        f"{'r=' + str(r):>10}" for _ in spaces for r in ranks))
+    for i, lead in enumerate(lead_cells):
+        lines.append(lead + "".join(
+            f"{errors[s][i, r]:10.2e}" if errors[s].shape[1] > r
+            else f"{'-':>10}" for s in spaces for r in ranks))
+    return lines
 
-    def e(i, r):
-        return f"{err[i, r - 1]:9.2e}" if err.shape[1] >= r else f"{'-':>9}"
 
-    for i, c in enumerate(result.cases):
-        row = (f"{c.value:10d} {c.pod.time_coeff.shape[1]:6d} "
-               f"{c.n_periods:8.1f} {e(i, 1)} {e(i, 2)} {e(i, 4)} "
-               f"{_fmt_modes(n99[i]):>9}")
-        if n99_l is not None:
-            row += f" {n99_l[i]:8d}"
-        if metric:
-            row += f" {_fmt_modes(e_g[i]):>7}"
-            if e_l is not None:
-                row += f" {_fmt_modes(e_l[i]):>6}"
-        lines.append(row)
-    if metric:
-        lines.append(f"(E = modes for the energy-injection error "
-                     f"({metric}) below {100 * config.base.energy_tolerance:g}"
-                     " %; '-' = not reached)")
+def _case_section(result: GlobalPODResult, config: GlobalPODConfig
+                  ) -> list[str]:
+    lines = ["", "--- Per simulation: "
+             f"{force_metric_label(result.error_metric)} of the force "
+             "fluctuation with r global modes ---"]
+    head = f"{config.parameter[:10]:>10} {'snaps':>6} {'periods':>8}"
+    cells = [f"{c.value:10d} {c.pod.time_coeff.shape[1]:6d} "
+             f"{c.n_periods:8.1f}" for c in result.cases]
+    return lines + _error_table(head, cells, result, _ERROR_RANKS)
+
+
+def _mode_count_section(criteria: Sequence[ModeCountCriterion],
+                        result: GlobalPODResult, config: GlobalPODConfig
+                        ) -> list[str]:
+    """Modes each simulation needs with the global basis and with its own
+    POD, one column per criterion."""
+    if not criteria:
+        return []
+    has_local = any(c.local is not None for c in criteria)
+    has_loo = any(c.leave_one_out is not None for c in criteria)
+    what = "global basis" + (" / local POD" if has_local else "") \
+        + (" / leave-one-out" if has_loo else "")
+    lines = ["", f"--- Modes required: {what} ('-' = not reached) ---"]
+
+    ids, count = [], {"force": 0, "energy": 0}
+    for c in criteria:
+        count[c.quantity] += 1
+        ids.append(f"{c.quantity[0].upper()}{count[c.quantity]}")
+        lines.append(f"  {ids[-1]:<3} {c.title}" + (
+            "  (no leave-one-out analysis)"
+            if has_loo and c.leave_one_out is None else ""))
+
+    def cell(c: ModeCountCriterion, pick) -> str:
+        parts = [pick(c.global_basis)]
+        if has_local:
+            parts.append(pick(c.local))
+        if c.leave_one_out is not None:
+            parts.append(pick(c.leave_one_out))
+        return " / ".join(_fmt_modes(p) for p in parts)
+
+    def row(label: str, pick) -> str:
+        return f"{label:>10}" + "".join(f"{cell(c, pick):>{width}}"
+                                        for c in criteria)
+
+    n_digits = len(str(result.n_modes))
+    width = (n_digits + 3) * (1 + has_local + has_loo) + 1
+    lines.append(f"{config.parameter[:10]:>10}" + "".join(
+        f"{i:>{width}}" for i in ids))
+    for i, value in enumerate(result.values):
+        lines.append(row(str(value),
+                         lambda a, i=i: None if a is None else a[i]))
+    lines.append(row("all cases", _all_cases))
+    if has_local:
+        lines.append(f"{'sum local':>10}" + "".join(
+            f"{_fmt_modes(c.local_sum):>{width}}" for c in criteria))
+        lines.append(
+            "(all cases: the largest count, i.e. the modes that satisfy "
+            "every simulation. If the\n simulations shared one subspace the "
+            "global basis would need the largest local count;\n with "
+            "mutually orthogonal subspaces the sum of the local counts.)")
+    return lines
+
+
+def _all_cases(counts: np.ndarray | None) -> int | None:
+    """Largest count of a column (``None`` if a case does not reach it)."""
+    if counts is None or np.any(counts < 0):
+        return None
+    return int(counts.max())
+
+
+def _ownership_section(result: GlobalPODResult, config: GlobalPODConfig
+                       ) -> list[str]:
+    """Which simulations the leading global modes belong to."""
+    n = min(config.base.n_modes_show, result.n_modes)
+    own = ownership_summary(result, n)
+    n_cases = len(result.cases)
+    lines = ["", "--- Mode ownership (share of each simulation in the energy "
+             "of a global mode) ---",
+             f"{'mode':>4} {'largest share %':>16} "
+             f"{'at ' + config.parameter[:10]:>14} "
+             f"{'effective cases':>16}"]
+    for k in range(n):
+        lines.append(f"{k + 1:4d} {100 * own.owner_share[k]:16.1f} "
+                     f"{own.owner[k]:14d} {own.effective_cases[k]:16.2f}")
+    lines.append(f"(equal shares: {100 / n_cases:.1f} % each, {n_cases} "
+                 "effective cases; one owner: 100 %, 1 effective case)")
     return lines
 
 
@@ -113,19 +187,11 @@ def _angle_section(result: GlobalPODResult) -> list[str]:
             f"{a.to_global[:, 0].mean():.1f}"]
 
 
-def _loo_section(loo: LeaveOneOutResult, config: GlobalPODConfig,
-                 metric: str | None) -> list[str]:
-    le = loo.relative_error
-    lines = ["", "--- Leave-one-out (basis fitted without the "
-             "simulation) ---",
-             f"{config.parameter[:10]:>10} {'err r=1':>9} {'err r=2':>9} "
-             f"{'err r=4':>9} {'err r=8':>9}"]
-    for i, v in enumerate(loo.values):
-        cells = "".join(f"{le[i, r - 1]:9.2e}" if le.shape[1] >= r
-                        else f"{'-':>9}" for r in (1, 2, 4, 8))
-        lines.append(f"{v:10d} {cells}")
-    if any(c.energy is not None for c in loo.cases):
-        ne = loo.energy_modes_required(metric)
-        lines.append("energy-injection modes: " + ", ".join(
-            f"{v}: {_fmt_modes(n)}" for v, n in zip(loo.values, ne)))
-    return lines
+def _loo_section(loo: LeaveOneOutResult, config: GlobalPODConfig
+                 ) -> list[str]:
+    lines = ["", "--- Leave-one-out (basis fitted without the simulation): "
+             f"{force_metric_label(loo.error_metric)} of the force "
+             "fluctuation ---"]
+    head = f"{config.parameter[:10]:>10}"
+    cells = [f"{v:10d}" for v in loo.values]
+    return lines + _error_table(head, cells, loo, _LOO_ERROR_RANKS)

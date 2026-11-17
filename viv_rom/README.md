@@ -217,9 +217,16 @@ tools (energy injection, harmonic phase).
     # or pitch / inclination at fixed wind speed (base.wind_speed):
     #     GlobalPODConfig(base=base, parameter="pitch", values=(75, 80, 85, 90))
     result.relative_error      # (n_cases, n_modes) error vs. modes kept
+    result.force_error("physical")   # (n_cases, n_modes + 1) rms error in N/m
     result.mode_share          # share of each case's energy in each global mode
+    result.mode_ownership      # share of each case in a global mode's energy
     result.case(12).energy     # EnergyInjection of the 12 m/s case, global modes
+    result.case(12).force      # ForceError of that case (local: .local.force)
     result.angles              # principal angles between local subspaces
+
+    from viv_rom.gpod import mode_count_criteria
+    for c in mode_count_criteria(result):      # global vs local, per criterion
+        print(c.title, c.global_basis, c.local, c.local_max, c.local_sum)
 
 The decisions that matter, all options of `GlobalPODConfig` / `viv gpod`:
 
@@ -231,14 +238,56 @@ The decisions that matter, all options of `GlobalPODConfig` / `viv gpod`:
 | `whole_periods`, `n_periods` | `True`, `None` | crop every case to a whole number of forcing periods (oldest samples dropped), or to exactly the last `n` periods. A partial cycle biases the mean and the energy integral |
 | `n_skip_overrides` | `{value: rows}` | per-value initial transient (a longer one at low wind speed, say) |
 | `n_modes_keep` | `None` | truncate the basis |
+| `force_tolerance`, `force_error_metrics` | `0.01`, `("rms", "energy")` | "modes required" criteria of the force field (below); `--force-tolerance`, `--force-metrics` |
+| `energy_comparison_metrics` | `("rms", "total")` | "modes required" criteria of the energy injection (tolerance: `energy_tolerance` of `base`); `--compare-energy-metrics` |
 
 Per case the result also holds the **local POD** (`compute_local`), i.e. what
-`viv pod` gives for that simulation alone: modes needed for 99 % of the energy
-and for the energy-injection tolerance, with the global basis and locally,
-plus the principal angles between the leading `angle_modes`-dimensional local
-subspaces of neighbouring simulations and to the global basis. Small angles
-mean one basis can represent both; they are a cheap predictor of how many
-global modes are needed.
+`viv pod` gives for that simulation alone, plus the principal angles between
+the leading `angle_modes`-dimensional local subspaces of neighbouring
+simulations and to the global basis. Small angles mean one basis can
+represent both; they are a cheap predictor of how many global modes are
+needed.
+
+**Modes required, global versus local** (`viv_rom.gpod.comparison`,
+`04_modes_required`, the "Modes required" table of the summary). For every
+simulation the number of modes needed to reach a tolerance (0.01 = 99 %) is
+counted with the global basis, with its own local POD and, with `--loo`, with
+the basis fitted without it:
+
+| quantity | error | meaning |
+|---|---|---|
+| force field | `rms` | `norm(D' - D'_r) / norm(D')`, the rms error relative to the rms of the fluctuation (1 % rms is 99.99 % of the energy) |
+| force field | `energy` | `1 -` captured share of the fluctuation energy (1 %: 99 % of the energy) |
+| energy injection | `rms` | rms over the span of the station errors of `E(y)` (scaled by `energy_error_reference`) |
+| energy injection | `total` | error of the span-integrated energy injection, `abs(W_rec - W) / abs(W)` |
+
+The force errors are given in the **normalised space** (where the POD is
+computed and the modes are orthonormal) and, if a normalisation is applied,
+in **physical units** as well (the residual in N/m, each point weighted by
+`1 / scaling^2`; `viv_rom.pod.force_error`). The two differ as soon as the
+scaling varies along the span (`work`): a basis that is efficient in the
+normalised space can need many more modes for the same error in N/m. Without
+normalisation there is only the physical one. The same holds for the error
+tables of the summary and for `03_reconstruction_error` (one row per space).
+
+If all simulations shared one subspace the global basis would need no more
+modes than the most demanding local POD (`local_max`). If the local subspaces
+were mutually orthogonal it would need their sum (`local_sum`). The summary
+lists both next to the global count. Keep in mind that `total` lets station
+errors of opposite sign cancel, so it is met with fewer modes than the
+spanwise `rms`, and that it is ill-conditioned where the net energy injection
+is close to zero.
+
+**Mode ownership** (`result.mode_ownership`, `10_mode_ownership`, table in
+the summary): the energy of global mode `k` split among the simulations,
+`o_ik = w_i norm(a_k^(i))^2 / sum_j w_j norm(a_k^(j))^2`, with `w_i` the case
+weights of the basis (so the denominator is the pooled `sigma_k^2` and, with
+`time_average`, a longer record does not own more; for records of equal
+length this is the plain `norm(a_k^(i))^2 / sum_j norm(a_k^(j))^2`). A mode
+owned by a single simulation is a case-specific structure that only adds to
+the size of the global basis; its shape (`02_spatial_modes`) usually points
+to the physical cause. The figure shows the first `n_modes_show` modes, one
+marker per simulation.
 
 **Leave-one-out** (`--loo`, `leave_one_out(config)`): each simulation is
 projected onto a basis fitted *without* it. This is the number to quote for
@@ -257,14 +306,15 @@ path for a pitch or inclination sweep):
 `gpod_summary.txt`, `gpod_results.npz` (reload with `load_result`;
 `--no-export-raw` for a small file), `gpod_loo_results.npz` and
 `01_energy_spectrum`, `02_spatial_modes`, `03_reconstruction_error`
-(in-sample and leave-one-out), `04_modes_required`, `05_mode_share`,
+(in-sample and leave-one-out, per error space), `04_modes_required` (global
+versus local, one panel per criterion), `05_mode_share`,
 `06_subspace_angles`, `07_mode_energy_injection` (energy injected per global
 mode versus the parameter), `08_harmonic_response` (amplitude and phase of the
-leading coefficients at the forcing frequency versus the parameter) and
+leading coefficients at the forcing frequency versus the parameter),
 `09_temporal_spectra` (amplitude spectrum of the temporal coefficients of the
 first `n_modes_show` global modes, one subplot per mode and one line per
 simulation, with the forcing frequency, its harmonics and each simulation's
-dominant peak marked).
+dominant peak marked) and `10_mode_ownership`.
 
 **Extending the global POD.** The places where variants are expected are
 plug-in points. Adding one does not touch existing code:
@@ -276,8 +326,15 @@ plug-in points. Adding one does not touch existing code:
   line built after the registration). Results store only the name, so a
   reloaded result needs the strategy registered again to project new cases;
 * a *figure* is a function `FigureContext -> Figure` registered with
-  `@register_figure("10_name", when=...)` (`viv_rom.gpod.figures`); every
+  `@register_figure("11_name", when=...)` (`viv_rom.gpod.figures`); every
   registered figure whose `when` holds is written by `write_figures`;
+* a *force-error metric* or *error space* is registered with
+  `register_force_metric` / `register_error_space`
+  (`viv_rom.pod.force_error`), an *energy-injection metric* with
+  `register_aggregator` or `register_span_metric`
+  (`viv_rom.pod.energy_injection`). `mode_count_criteria` lists whatever was
+  analysed, so the summary table and `04_modes_required` gain a column and a
+  panel without further changes;
 * the *decomposition* is a `solver(fluctuations, weights) -> (modes, sigma)`
   passed to `fit_global_basis(..., solver=...)` (default `pooled_svd`);
 * the *data source* is a `loader(PODConfig) -> ForceFieldFile` passed to
@@ -286,7 +343,9 @@ plug-in points. Adding one does not touch existing code:
 
 Things to keep in mind when reading the results:
 
-* Modes and errors live in the *normalised* space; `reconstruct` returns N/m.
+* Modes live in the *normalised* space; `reconstruct` returns N/m. Force
+  errors are reported in both (see above); `relative_error` is the normalised
+  one.
 * The time coefficients of a case are *not* sortable by energy: the modes are
   ordered by pooled energy, and `case.pod.energy_frac` is that case's share.
 
@@ -303,6 +362,9 @@ Two further POD diagnostics run in `analyse` (both configurable on
   `mean`/`rms`/`max` (or any callable). The number of modes required is the
   smallest `r` whose aggregated error is below `energy_tolerance` (0.01 =
   99 %). `ref_j` is the peak `|E|` (`"peak"`, default) or local `|E_j|`.
+  The span metric `total` judges the span-integrated energy injection
+  instead, `|W_rec - W| / |W|` with `W = integral E(y) dy`
+  (`--energy-metrics ... total`; not part of the default).
 * **Harmonic phase** (`pod/phase.py`, `--phase-modes K --phase-harmonics H`).
   Least-squares fit of `a_k(t)` with the forcing frequency and harmonics
   `1..H`. Phase is the lead relative to the forced displacement
@@ -593,11 +655,12 @@ classes that moved (`SPODAnalysisResult`, `HarmonicContent`,
                 blade.py, inflow.py                force frames, windIO blade
                                                  geometry, inflow conventions
       io/       cfd_reader, export               Load .1HY files, save/load results (.npz)
-      pod/      core normalization preprocessing energy_injection phase power
+      pod/      core normalization preprocessing energy_injection force_error
+                phase power
                 config snapshots results diagnostics analysis report plotting
                 figures pipeline cli
       gpod/     pooling config snapshots core results diagnostics analysis
-                report plotting figures pipeline cli
+                comparison report plotting figures pipeline cli
       spectral/ core forcing_response cycle_energy shedding sweep
                 config snapshots results analysis report plotting figures
                 pipeline cli

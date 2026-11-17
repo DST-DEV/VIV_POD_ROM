@@ -6,8 +6,7 @@ from dataclasses import dataclass
 
 from viv_rom.config import CaseConfig
 from viv_rom.domain.frames import available_components
-from viv_rom.pod.energy_injection import (resolve_aggregators,
-                                          resolve_reference)
+from viv_rom.pod.energy_injection import resolve_metrics, resolve_reference
 from viv_rom.pod.normalization import (RHO_AIR, Normalizer, make_normalizer)
 
 
@@ -61,7 +60,9 @@ class PODConfig(CaseConfig):
         0.01 means 99 % accuracy.
     energy_error_metrics : sequence of (str or callable)
         How per-station errors are combined: any of ``"mean"``, ``"rms"``,
-        ``"max"`` or a callable ``station_errors -> float``.
+        ``"max"`` or a callable ``station_errors -> float``; and/or
+        ``"total"``, the error of the span-integrated energy injection (see
+        :func:`~viv_rom.pod.energy_injection.available_metrics`).
     energy_error_reference : {"peak", "local"} or callable
         Station errors are scaled by the peak ``|E|`` over the span
         (default) or by the local ``|E_j|``.
@@ -101,8 +102,9 @@ class PODConfig(CaseConfig):
         self.normalizers()  # fail early on unknown names
 
         self.energy_error_metrics = tuple(self.energy_error_metrics)
-        resolve_aggregators(self.energy_error_metrics)
         resolve_reference(self.energy_error_reference)
+        resolve_metrics(self.energy_error_metrics,
+                        self.energy_error_reference)
 
         if self.energy_tolerance < 0:
             raise ValueError("energy_tolerance must be non-negative.")

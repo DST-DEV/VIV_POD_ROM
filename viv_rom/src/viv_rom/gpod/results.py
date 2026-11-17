@@ -19,9 +19,10 @@ from typing import Sequence
 import numpy as np
 
 from viv_rom.domain.data import ForceFieldFile
-from viv_rom.gpod.core import GlobalBasis
+from viv_rom.gpod.core import GlobalBasis, mode_ownership
 from viv_rom.pod.core import FieldInfo, PODResult
 from viv_rom.pod.energy_injection import EnergyInjection
+from viv_rom.pod.force_error import ForceError
 from viv_rom.pod.phase import HarmonicPhases
 from viv_rom.pod.preprocessing import Preprocessing
 from viv_rom.pod.results import DecomposedCase
@@ -41,10 +42,13 @@ class LocalReference:
     n99 : int
         Modes capturing 99 % of the fluctuation energy.
     energy : EnergyInjection or None
+    force : ForceError or None
+        Reconstruction error of the force field with the local modes.
     """
     pod: PODResult
     n99: int
     energy: EnergyInjection | None = None
+    force: ForceError | None = None
 
 
 @dataclass(frozen=True, eq=False)
@@ -83,6 +87,9 @@ class CaseProjection(DecomposedCase):
         Energy-injection analysis with the global modes.
     phases : HarmonicPhases or None
     local : LocalReference or None
+    force : ForceError or None
+        Reconstruction error of the force field with the global modes, in
+        the normalised space and (if normalised) in physical units.
     """
     value: int
     config: PODConfig
@@ -98,6 +105,7 @@ class CaseProjection(DecomposedCase):
     energy: EnergyInjection | None = None
     phases: HarmonicPhases | None = None
     local: LocalReference | None = None
+    force: ForceError | None = None
 
     @property
     def relative_error(self) -> np.ndarray:
@@ -161,6 +169,47 @@ class _ProjectionSet:
     def energy_modes_required(self, metric: str | None = None) -> np.ndarray:
         """Per case: modes for the energy-injection tolerance (-1: n/a)."""
         return _ints([c.energy_modes_required(metric) for c in self.cases])
+
+    @property
+    def has_force_error(self) -> bool:
+        """Whether every case has a force-error analysis."""
+        return all(c.force is not None for c in self.cases)
+
+    @property
+    def error_spaces(self) -> tuple[str, ...]:
+        """Spaces the force error is known in (``"normalized"`` and/or
+        ``"physical"``); without a force-error analysis only the normalised
+        one, which follows from the mode energies."""
+        return self.cases[0].force.spaces if self.has_force_error \
+            else ("normalized",)
+
+    @property
+    def error_metric(self) -> str:
+        """The force-error metric the error curves and tables show: the rms
+        error if it was analysed, otherwise the first metric."""
+        if not self.has_force_error:
+            return "rms"
+        metrics = self.cases[0].force.metrics
+        return "rms" if "rms" in metrics else metrics[0]
+
+    def force_error(self, space: str, metric: str | None = None
+                    ) -> np.ndarray:
+        """``(n_cases, n + 1)`` error of the force fluctuation after
+        ``r = 0..n`` modes, in ``space`` (one of :attr:`error_spaces`).
+
+        ``metric`` defaults to :attr:`error_metric`.
+        """
+        metric = metric or self.error_metric
+        if self.has_force_error:
+            curves = [c.force.curve(space, metric) for c in self.cases]
+        elif (space, metric) == ("normalized", "rms"):
+            curves = [np.concatenate([[1.0], c.relative_error])
+                      for c in self.cases]
+        else:
+            raise KeyError(f"No force error in {space!r} / {metric!r}: the "
+                           "result has no force-error analysis.")
+        n = min(len(c) for c in curves)
+        return np.array([c[:n] for c in curves])
 
     def without_raw(self):
         """Copy without the raw force fields (much smaller to save)."""
@@ -239,6 +288,19 @@ class GlobalPODResult(_ProjectionSet):
         """``(n_cases, n_modes)``: share of each case's fluctuation energy in
         each global mode."""
         return np.array([c.pod.energy_frac for c in self.cases])
+
+    @property
+    def mode_ownership(self) -> np.ndarray:
+        """``(n_cases, n_modes)``: share of each simulation in the energy of
+        each global mode (every column sums to one), with the case weights
+        of the basis; see :func:`~viv_rom.gpod.core.mode_ownership`.
+
+        The transpose view of :attr:`mode_share`: that one splits a *case*
+        over the modes, this one a *mode* over the cases.
+        """
+        return mode_ownership(
+            np.array([c.pod.sigma**2 for c in self.cases]),
+            self.basis.weights)
 
     @property
     def n99_cases(self) -> np.ndarray:

@@ -16,6 +16,8 @@ from viv_rom.cli_common import (export_kwargs, setup_runtime,
 from viv_rom.gpod.config import GlobalPODConfig
 from viv_rom.gpod.pooling import available_centerings, available_weightings
 from viv_rom.pod import cli as pod_cli
+from viv_rom.pod.energy_injection import available_metrics
+from viv_rom.pod.force_error import available_force_metrics
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
@@ -61,6 +63,26 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     g.add_argument("--energy-max-modes", type=int,
                    default=d.energy_max_modes,
                    help="limit the modes of the energy-injection analysis")
+    g.add_argument("--force-tolerance", type=float,
+                   default=d.force_tolerance,
+                   help="accepted reconstruction error of the force "
+                        "fluctuation in the modes-required comparison of the "
+                        "global basis with the local PODs (0.01 = 99%%; "
+                        "default: %(default)s)")
+    g.add_argument("--force-metrics", nargs="*",
+                   default=list(d.force_error_metrics),
+                   choices=available_force_metrics(),
+                   help="force errors of that comparison: 'rms' (relative "
+                        "rms error) and/or 'energy' (fluctuation energy not "
+                        "captured), each in the normalised space and in "
+                        "physical units; none skips the analysis")
+    g.add_argument("--compare-energy-metrics", nargs="*",
+                   default=list(d.energy_comparison_metrics),
+                   choices=available_metrics(),
+                   help="energy-injection errors of that comparison "
+                        "(tolerance: --energy-tolerance): 'rms' of the "
+                        "spanwise error, 'total' (span-integrated energy "
+                        "injection), ... (default: %(default)s)")
     g.add_argument("--loo", action="store_true",
                    help="also project every simulation onto the basis fitted "
                         "without it (leave-one-out)")
@@ -102,7 +124,10 @@ def build_config(args: argparse.Namespace) -> GlobalPODConfig:
             n_skip_overrides=_parse_overrides(args.n_skip_override),
             skip_missing=not args.strict, n_modes_keep=args.n_modes_keep,
             compute_local=not args.no_local, angle_modes=args.angle_modes,
-            energy_max_modes=args.energy_max_modes)
+            energy_max_modes=args.energy_max_modes,
+            force_tolerance=args.force_tolerance,
+            force_error_metrics=tuple(args.force_metrics),
+            energy_comparison_metrics=tuple(args.compare_energy_metrics))
     except ValueError as err:
         raise SystemExit(f"error: {err}") from None
 

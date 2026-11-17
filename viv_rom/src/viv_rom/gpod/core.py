@@ -85,6 +85,42 @@ def modes_for_energy(cum_energy: np.ndarray, threshold: float = 0.99
     return int(idx + 1) if idx < len(cum_energy) else None
 
 
+def mode_ownership(mode_energy: np.ndarray,
+                   weights: Sequence[float] | None = None) -> np.ndarray:
+    """Split the energy of every mode among the simulations.
+
+    ``o[i, k] = w_i ||a_k^(i)||^2 / sum_j w_j ||a_k^(j)||^2``: the share of
+    simulation ``i`` in the energy of mode ``k``. Every column sums to one. A
+    mode owned by one simulation (a share close to one) is a structure of
+    that case alone; a mode shared by all has shares near ``1 / n_cases``.
+
+    Parameters
+    ----------
+    mode_energy : ndarray, shape (n_cases, n_modes)
+        ``||a_k^(i)||^2``: energy of coefficient ``k`` of simulation ``i``
+        (sum over its snapshots).
+    weights : sequence of float, shape (n_cases,), optional
+        Case weights ``w_i``. With the weights of the pooled covariance
+        (``GlobalBasis.weights``) the denominator is the pooled eigenvalue
+        ``sigma_k^2``, so the shares are exactly how the simulations make up
+        the mode's pooled energy, and a longer record does not own more
+        (``"time_average"`` weighting). Default: no weights, i.e. the plain
+        ``||a_k^(i)||^2 / sum_j ||a_k^(j)||^2``; the same for records of
+        equal length.
+
+    Returns
+    -------
+    ndarray, shape (n_cases, n_modes)
+        Zero for a mode without energy.
+    """
+    energy = np.asarray(mode_energy, dtype=float)
+    if weights is not None:
+        energy = np.asarray(weights, dtype=float)[:, None] * energy
+    total = energy.sum(axis=0)
+    return np.divide(energy, total, out=np.zeros_like(energy),
+                     where=total > 0)
+
+
 def case_weights(fluctuations: Sequence[np.ndarray], scheme: str
                  ) -> np.ndarray:
     """Weight ``w_c`` of each simulation in the pooled covariance.
