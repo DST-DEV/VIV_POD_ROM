@@ -262,7 +262,7 @@ def fit_global_basis(cases: Sequence[PoolableCase],
     Parameters
     ----------
     cases : sequence of PoolableCase
-        The training simulations (at least two, compatible layouts).
+        The training simulations (at least one, compatible layouts).
     centering, weighting : str
         Names of the strategies in :mod:`viv_rom.gpod.pooling`; see
         :class:`~viv_rom.gpod.config.GlobalPODConfig`.
@@ -275,8 +275,8 @@ def fit_global_basis(cases: Sequence[PoolableCase],
     centerer = make_centering(centering)
     weigher = make_weighting(weighting)
     cases = list(cases)
-    if len(cases) < 2:
-        raise ValueError("A global basis needs at least two simulations.")
+    if not cases:
+        raise ValueError("A global basis needs at least one simulation.")
 
     scaled = [c.scaled for c in cases]
     shared = centerer.fit(scaled)

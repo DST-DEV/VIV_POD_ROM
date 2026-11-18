@@ -316,6 +316,45 @@ first `n_modes_show` global modes, one subplot per mode and one line per
 simulation, with the forcing frequency, its harmonics and each simulation's
 dominant peak marked) and `10_mode_ownership`.
 
+**Convergence of the global basis** (`gpod_convergence.py` in the project
+root; `viv_rom.gpod.convergence`): how many modes does the basis need as
+simulations are added? The basis is built *greedily, worst first*: start with
+one simulation of the pool, project every simulation of the pool onto the
+current basis, add the one that is reproduced worst, repeat until the pool is
+exhausted (`max_cases` stops earlier). After every step the same criteria as
+in `04_modes_required` (force error per space and metric, energy-injection
+errors) are evaluated for *all* simulations. The summary and figures show
+
+* `members`: the modes the basis needs for the simulations *in* it, next to
+  the two limits of those simulations, `max_i r_i` (a shared subspace) and
+  `sum_i r_i` (orthogonal subspaces), with `r_i` the modes of simulation `i`'s
+  own POD. The *sharing index* `(sum r_i - members) / (sum r_i - max r_i)` is 1
+  for a shared and 0 for an orthogonal subspace. It is not confined to [0, 1]:
+  the pooled POD is optimal for the pooled energy, not for every case;
+* `pool`: the modes the basis needs for the whole pool, seen or not, and the
+  step from which the tolerance holds for the whole pool;
+* the largest error of the simulations not yet in the basis at some numbers of
+  modes (`report_ranks`).
+
+Which simulation is added next is decided by one criterion
+(`selection`, default the first force criterion, e.g. `force/normalized/rms`;
+any key of `mode_count_criteria`, e.g. `energy/total`) at one number of modes
+(`n_modes_select`. Default: the modes the basis needs for the simulations it
+already contains, i.e. its size if it were truncated as soon as it describes
+its members). The first simulation is chosen by a *start rule* (`first`,
+`middle`, `last`, `most_demanding`, `value`. Register more with
+`register_start_rule`). `n_modes_max` (default 100) limits the modes that are
+analysed, which bounds the cost of the energy-injection analysis; a criterion
+that is not met with them is shown as not reached.
+
+With `SweepMode.ALL` the pool is every value of the swept parameter whose
+`.1HY` file exists for the fixed parameters (`viv_rom.gpod.discovery`). It
+writes `gpod_convergence_summary.txt`, `gpod_convergence_results.npz` and
+`01_modes_vs_cases`, `02_unseen_error`, `03_error_map` and `04_greedy_path` to
+the `gpod_convergence` folder of the sweep's results. In Python:
+`analyse(ConvergenceConfig(pod=config))` from
+`viv_rom.gpod.convergence_pipeline` returns the `ConvergenceResult`.
+
 **Extending the global POD.** The places where variants are expected are
 plug-in points. Adding one does not touch existing code:
 
@@ -661,6 +700,8 @@ classes that moved (`SPODAnalysisResult`, `HarmonicContent`,
                 figures pipeline cli
       gpod/     pooling config snapshots core results diagnostics analysis
                 comparison report plotting figures pipeline cli
+                convergence convergence_report convergence_plotting
+                convergence_figures convergence_pipeline discovery
       spectral/ core forcing_response cycle_energy shedding sweep
                 config snapshots results analysis report plotting figures
                 pipeline cli

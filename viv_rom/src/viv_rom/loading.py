@@ -1,6 +1,7 @@
 """Loading of CFD force fields for a configured case."""
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Callable
 
 from viv_rom.config import CaseConfig
@@ -36,3 +37,12 @@ def load_case(config: CaseConfig, wind_speed: int | None = None
         inclination=config.inclination,
         wind_speed=config.wind_speed if wind_speed is None else wind_speed,
         n_skip=config.n_skip, n_last=config.n_last, y_root=config.y_root)
+
+
+def case_file_path(config: CaseConfig) -> Path:
+    """Path of the ``.1HY`` file that :func:`load_case` reads for ``config``
+    (it need not exist)."""
+    reader = HyReader(data_dir=config.data_dir,
+                      file_pattern=FILE_PATTERNS[config.file_pattern])
+    return reader.path_for(config.amplitude, config.pitch,
+                           config.inclination, config.wind_speed)

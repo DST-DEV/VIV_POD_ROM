@@ -68,6 +68,14 @@ class HyReader:
     def file_pattern(self):
         return self._file_pattern
 
+    def path_for(self, amplitude: float, pitch: float, inclination: float,
+                 wind_speed: float) -> Path:
+        """Path of the ``.1HY`` file of a simulation (it need not exist)."""
+        file_name = self.file_pattern.format(amp=amplitude, pitch=pitch,
+                                             incl=inclination,
+                                             speed=wind_speed)
+        return self.data_dir / (file_name + ".1HY")
+
     def retrieve_force_field(self, amplitude: float, pitch: float,
                              inclination: float, wind_speed: float,
                              n_skip: int = 0, n_last: None | int = None,
@@ -102,11 +110,7 @@ class HyReader:
             metadata (amplitude, pitch, inclination, and wind speed), and the
             associated :class:`ForceFieldData`.
         """
-        file_name = self.file_pattern.format(amp=amplitude, pitch=pitch,
-                                             incl=inclination,
-                                             speed=wind_speed)
-
-        file_path = self.data_dir / (file_name + ".1HY")
+        file_path = self.path_for(amplitude, pitch, inclination, wind_speed)
         data = self.read_hy(path=file_path, n_skip=n_skip, n_last=n_last,
                             y_root=y_root)
 

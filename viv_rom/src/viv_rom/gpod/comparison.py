@@ -33,8 +33,8 @@ from viv_rom.gpod.results import GlobalPODResult, LeaveOneOutResult
 from viv_rom.pod.energy_injection import EnergyInjection
 from viv_rom.pod.force_error import ForceError
 
-__all__ = ["ModeCountCriterion", "OwnershipSummary", "mode_count_criteria",
-           "ownership_summary"]
+__all__ = ["CriterionSpec", "ModeCountCriterion", "OwnershipSummary",
+           "criterion_specs", "mode_count_criteria", "ownership_summary"]
 
 #: How the error spaces and metrics are called in tables and figures. A name
 #: registered elsewhere (a new metric, say) is shown as it is.
@@ -193,6 +193,94 @@ def _always(a) -> bool:
     return True
 
 
+@dataclass(frozen=True)
+class CriterionSpec:
+    """How to read one "modes required" criterion from an analysed
+    simulation (a projection onto a basis, or a local POD).
+
+    Attributes
+    ----------
+    key, quantity, label, tolerance
+        As in :class:`ModeCountCriterion`.
+    count : callable
+        ``analysed -> modes required`` (``None``: not reached or not
+        analysed).
+    curve : callable
+        ``analysed -> error versus r = 0..n`` (``None``: the analysis is
+        missing or does not know the curve).
+    analysed : callable
+        ``analysed -> bool``: whether it carries the analysis at all.
+    """
+    key: str
+    quantity: str
+    label: str
+    tolerance: float
+    count: _Counter
+    curve: Callable[[_Analysed], "np.ndarray | None"]
+    analysed: Callable[[_Analysed], bool]
+
+
+def _force_curve(space: str, metric: str):
+    return lambda a: None if a.force is None else a.force.curve(space,
+                                                                metric)
+
+
+def _energy_curve(metric: str):
+    return lambda a: None if a.energy is None else a.energy.curves[metric]
+
+
+def criterion_specs(force: ForceError | None, energy: EnergyInjection | None,
+                    energy_metrics: Sequence[str] | None = None
+                    ) -> tuple[CriterionSpec, ...]:
+    """The criteria that the analyses ``force`` and ``energy`` (taken from
+    any one simulation) offer, force criteria first.
+
+    Parameters
+    ----------
+    force, energy
+        An analysis of any one simulation: it tells which error spaces and
+        metrics were analysed. ``None``: that quantity was not analysed.
+    energy_metrics : sequence of str, optional
+        The energy-injection metrics to keep (default: all analysed).
+        Metrics that were not analysed are left out.
+
+    Without a force-error analysis, the force criterion is the one every
+    result knows: 99 % of the fluctuation energy in the normalised space
+    (it has no ``curve``).
+    """
+    specs: list[CriterionSpec] = []
+    if force is not None:
+        # One criterion per (space, metric) combination that was analysed.
+        for space in force.spaces:
+            for metric in force.metrics:
+                specs.append(CriterionSpec(
+                    key=f"force/{space}/{metric}", quantity="force",
+                    label=f"Force, {space_label(space)}: "
+                          f"{force_metric_label(metric)}",
+                    tolerance=force.tolerance,
+                    count=_force_counter(space, metric),
+                    curve=_force_curve(space, metric), analysed=_has_force))
+    else:
+        # a result without force-error analysis (e.g. an older export) still
+        # knows the modes for 99 % of the fluctuation energy
+        specs.append(CriterionSpec(
+            key="force/normalized/energy", quantity="force",
+            label=f"Force, {space_label('normalized')}: "
+                  f"{force_metric_label('energy')}",
+            tolerance=0.01, count=lambda a: a.n99, curve=lambda a: None,
+            analysed=_always))
+    if energy is not None:
+        wanted = energy.n_required if energy_metrics is None \
+            else [m for m in energy_metrics if m in energy.n_required]
+        for metric in wanted:
+            specs.append(CriterionSpec(
+                key=f"energy/{metric}", quantity="energy",
+                label=f"Energy injection: {energy_metric_label(metric)}",
+                tolerance=energy.tolerance, count=_energy_counter(metric),
+                curve=_energy_curve(metric), analysed=_has_energy))
+    return tuple(specs)
+
+
 def mode_count_criteria(result: GlobalPODResult,
                         loo: LeaveOneOutResult | None = None,
                         energy_metrics: Sequence[str] | None = None
@@ -211,67 +299,37 @@ def mode_count_criteria(result: GlobalPODResult,
     Returns
     -------
     tuple of ModeCountCriterion
-        The force criteria (per space, per metric), then the energy ones.
-        Without a force-error analysis the force criterion is the one every
-        result knows: 99 % of the fluctuation energy in the normalised space.
+        The force criteria (per space, per metric), then the energy ones
+        (see :func:`criterion_specs`).
     """
     # Use the first case that has a force/energy analysis as a template for
     # which spaces and metrics were actually analysed across the sweep.
     force = next((c.force for c in result.cases if c.force is not None), None)
     energy = next((c.energy for c in result.cases if c.energy is not None),
                   None)
-
-    # (key, quantity, label, tolerance, counter, analysed?)
-    specs: list[tuple] = []
-    if force is not None:
-        # One criterion per (space, metric) combination that was analysed.
-        for space in force.spaces:
-            for metric in force.metrics:
-                specs.append((
-                    f"force/{space}/{metric}", "force",
-                    f"Force, {space_label(space)}: "
-                    f"{force_metric_label(metric)}",
-                    force.tolerance, _force_counter(space, metric),
-                    _has_force))
-    else:
-        # a result without force-error analysis (e.g. an older export) still
-        # knows the modes for 99 % of the fluctuation energy
-        specs.append((
-            "force/normalized/energy", "force",
-            f"Force, {space_label('normalized')}: "
-            f"{force_metric_label('energy')}",
-            0.01, lambda a: a.n99, _always))
-    if energy is not None:
-        # Restrict to the requested metrics, keeping only those that were
-        # actually analysed for this result.
-        wanted = energy.n_required if energy_metrics is None \
-            else [m for m in energy_metrics if m in energy.n_required]
-        for metric in wanted:
-            specs.append((
-                f"energy/{metric}", "energy",
-                f"Energy injection: {energy_metric_label(metric)}",
-                energy.tolerance, _energy_counter(metric), _has_energy))
+    specs = criterion_specs(force, energy, energy_metrics)
 
     # Local (per-simulation) POD results, if the global result carries them.
     local = [c.local for c in result.cases] if result.has_local else None
 
-    def held_out(counter: _Counter, analysed) -> np.ndarray | None:
+    def held_out(spec: CriterionSpec) -> np.ndarray | None:
         """Leave-one-out counts for one criterion, or None if unavailable.
 
         Skipped entirely when no leave-one-out result was given, or when
         none of its cases were analysed for this criterion.
         """
-        if loo is None or not any(analysed(c) for c in loo.cases):
+        if loo is None or not any(spec.analysed(c) for c in loo.cases):
             return None
-        return _counts(loo.cases, counter)
+        return _counts(loo.cases, spec.count)
 
     return tuple(
         ModeCountCriterion(
-            key=key, quantity=quantity, label=label, tolerance=tolerance,
-            global_basis=_counts(result.cases, counter),
-            local=None if local is None else _counts(local, counter),
-            leave_one_out=held_out(counter, analysed))
-        for key, quantity, label, tolerance, counter, analysed in specs)
+            key=spec.key, quantity=spec.quantity, label=spec.label,
+            tolerance=spec.tolerance,
+            global_basis=_counts(result.cases, spec.count),
+            local=None if local is None else _counts(local, spec.count),
+            leave_one_out=held_out(spec))
+        for spec in specs)
 
 
 @dataclass(frozen=True, eq=False)
