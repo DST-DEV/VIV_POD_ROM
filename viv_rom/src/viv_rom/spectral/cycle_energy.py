@@ -60,6 +60,8 @@ def per_cycle_integral(values: np.ndarray, t: np.ndarray, period: float,
     integrals : ndarray, shape (n_cycles, n_series)
     edges : ndarray, shape (n_cycles + 1,)
         Cycle boundaries.
+    cycle_idxs : ndarray, shape (n_cycles,)
+        Index of the cycles
     """
     t = np.asarray(t, dtype=float)
     t0 = t[0] if t_start is None else t_start
@@ -71,7 +73,6 @@ def per_cycle_integral(values: np.ndarray, t: np.ndarray, period: float,
                          "period after t_start.")
     edges = t0 + period * np.arange(n_cycles + 1)
     cycle_idxs = int(np.floor(t0 / period)) + np.arange(1, n_cycles + 1)
-    print(t0 / period)
 
     # Cumulative trapezoid integral C(t_i) and exact value at the edges:
     # C(b) = C(t_i) + (b - t_i) * (p_i + p(b)) / 2
