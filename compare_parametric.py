@@ -93,7 +93,7 @@ class SheddingPlotMode(Enum):
 # =============================================================================
 # User configuration
 # =============================================================================
-SWEEP = Sweep.PITCH
+SWEEP = Sweep.WIND_SPEED
 SWEEP_MODE = SweepMode.ALL
 
 # Values of the swept parameter
@@ -106,9 +106,9 @@ SWEEP_VALUES: dict[Sweep, list[float]] = {
 
 # Fixed parameters (the entry of the swept parameter is ignored)
 BASE_PARAMS: dict[str, float] = dict(
-    amplitude=.5,
+    amplitude=1.0 if SWEEP is Sweep.WIND_SPEED else 0.5,
     pitch=85,
-    inclination=60,
+    inclination=50,
     wind_speed=18,
 )
 
@@ -126,8 +126,8 @@ SPEC_FIELD = "both"
 FRAME = "motion"
 
 R_ROOT = 2.8       # [m] Blade root radius
-DT = .006  # [s] Time step of the simulations
 F_FORCING = .67    # [Hz] Forcing frequency (= first edgewise natural freq.)
+DT = 1/F_FORCING/200 if SWEEP is Sweep.WIND_SPEED else .006  # [s] Time step of the simulations
 N_SKIP_PERIODS = 4  # How many periods to skip at the beginning of each file
 BLADE_FILE = Path(__file__).parent / "data" / "IEA_10MW" \
     / "IEA-10-198-RWT.yaml"
@@ -193,18 +193,18 @@ def fixed_tag(sweep: Sweep) -> str:
     return "_".join(parts)
 
 
-def output_root(sweep: Sweep, config: PODConfig) -> Path:
-    if sweep is Sweep.WIND_SPEED:
-        ws = "_uXX"
-    else:
-        ws = f"_u{config.wind_speed:02g}"
-    path = Path(__file__).parent / "results" \
+def output_root(sweep: Sweep) -> Path:
+    pitch = "XX" if sweep is Sweep.PITCH else f"{BASE_PARAMS["pitch"]:02g}"
+    incl = ("XX" if sweep is Sweep.INCLINATION
+            else f"{BASE_PARAMS["inclination"]:02g}")
+    ws = ("XX" if sweep is Sweep.WIND_SPEED
+          else f"{BASE_PARAMS["wind_speed"]:02g}")
+    masked_case = f"a{BASE_PARAMS["amplitude"]:02g}_p{pitch}_i{incl}_u{ws}"
+
+    path = DATA_DIR.parent / "results" \
         / DATA_DIRS[sweep].relative_to(DATA_DIR) \
         / f"{sweep.key}_sweep" \
-        / (config.masked_case(sweep.key) + ws)
-    # return Path(__file__).parent / "results" \
-    #     / DATA_DIRS[sweep].relative_to(DATA_DIR) / f"{sweep.key}_sweep" \
-    #     / fixed_tag(sweep)
+        / masked_case
     return path
 
 
@@ -509,15 +509,24 @@ def plot_sectional_energy_overlayed(ctx: PlotContext,
 
 def plot_sectional_energy_pcolormesh(ctx: PlotContext,
                                      power: Mapping[float, PowerCheck],
+                                     sheddings: Mapping[float, SheddingFrequencies],
                                      normalize: bool = True) -> Figure:
     Z = np.asarray([pwr.sectional_energy[ctx.span_mask]
                     / (ctx.norm_factor(v) if normalize else 1.0)
                     for v, pwr in power.items()])
     X, Y = ctx.mesh_xy()
 
+    # Expected lock-in position estimate
+    span_lock_1, span_lock_2 = lock_in_intersection(sheddings, ctx)
+
     fig, ax = plt.subplots(figsize=(7, 4))
     pcm = ax.pcolormesh(X, Y, Z, shading="auto", cmap=cmap_diverging,
                         norm=mpl.colors.TwoSlopeNorm(vcenter=0))
+
+    values = list(sheddings.keys())
+    ax.plot(span_lock_1, values, ls="--", lw=1, c="g")
+    ax.plot(span_lock_2, values, ls="--", lw=1, c="g")
+
     _set_red_vel_xlim(ax)
     cbar_label = "Sectional energy injection [J/m"
     cbar_label = cbar_label + " / (m/s)^2]" if NORMALIZE_WIND_SPEED \
@@ -629,6 +638,28 @@ def plot_shedding_frequency(sheddings: Mapping[float, SheddingFrequencies],
     return fig
 
 
+def lock_in_intersection(sheddings: Mapping[float, SheddingFrequencies],
+                         ctx: PlotContext):
+    values = list(sheddings.keys())
+    f_n = sheddings[values[0]].f_forcing
+    mean_f = np.asarray([np.mean([s.f_low, s.f_high], axis=0)
+                         for s in sheddings.values()])
+    X, _ = ctx.mesh_xy()
+    Z = np.abs(mean_f - f_n) / f_n
+
+    # Span position of lock-in at f_n (5 %) and at the harmonic (100 %)
+    span_lock_1, span_lock_2 = [], []
+    for i in range(len(values)):
+        inter_1 = intersection(X[i, :], Z[i, :], X[i, :],
+                               np.full_like(X[i, :], 0.05))
+        span_lock_1.append(inter_1[0][-1] if len(inter_1[0]) else np.nan)
+        inter_2 = intersection(X[i, :], Z[i, :], X[i, :],
+                               np.full_like(X[i, :], 1.0))
+        span_lock_2.append(inter_2[0][-1] if len(inter_2[0]) else np.nan)
+
+    return span_lock_1, span_lock_2
+
+
 def plot_shedding_frequency_mesh(
         sheddings: Mapping[float, SheddingFrequencies],
         ctx: PlotContext, f_max_factor: float = 3.0) -> Figure:
@@ -647,13 +678,15 @@ def plot_shedding_frequency_mesh(
         Z = np.clip(np.abs(mean_f - f_n) / f_n, None, f_max_factor)
 
         # Span position of lock-in at f_n (5 %) and at the harmonic (100 %)
-        for i in range(len(values)):
-            inter_1 = intersection(X[i, :], Z[i, :], X[i, :],
-                                   np.full_like(X[i, :], 0.05))
-            span_lock_1.append(inter_1[0][-1] if len(inter_1[0]) else np.nan)
-            inter_2 = intersection(X[i, :], Z[i, :], X[i, :],
-                                   np.full_like(X[i, :], 1.0))
-            span_lock_2.append(inter_2[0][-1] if len(inter_2[0]) else np.nan)
+        # for i in range(len(values)):
+        #     inter_1 = intersection(X[i, :], Z[i, :], X[i, :],
+        #                            np.full_like(X[i, :], 0.05))
+        #     span_lock_1.append(inter_1[0][-1] if len(inter_1[0]) else np.nan)
+        #     inter_2 = intersection(X[i, :], Z[i, :], X[i, :],
+        #                            np.full_like(X[i, :], 1.0))
+        #     span_lock_2.append(inter_2[0][-1] if len(inter_2[0]) else np.nan)
+
+        span_lock_1, span_lock_2 = lock_in_intersection(sheddings, ctx)
     elif SHEDDING_PLOT_MODE is SheddingPlotMode.POT_LOCK_IN:
         Z = np.zeros(X.shape)
         for i, s in enumerate(sheddings.values()):
@@ -738,29 +771,17 @@ def main():
     else:
         raise ValueError("Invalid sweep mode")
 
-    pod_cfgs, spec_cfgs = make_configs(sweep, values)
-
-    root = output_root(sweep, pod_cfgs[values[0]])
+    root = output_root(sweep)
     pod_dir, spec_dir = root / "pod", root / "spectral"
     pod_dir.mkdir(parents=True, exist_ok=True)
     spec_dir.mkdir(parents=True, exist_ok=True)
     print(f"{sweep.key} sweep {values}\nresults in {root}")
 
+    pod_cfgs, spec_cfgs = make_configs(sweep, values)
     pod_res, spec_res = compute_all(root, pod_cfgs, spec_cfgs)
 
     ctx = build_context(sweep, values, pod_res[values[0]].y)
     suffix = ABSCISSA_COORD.name.lower()
-
-    # POD
-    fig = plot_temporal_coefficients_overlayed(
-        pod_res, ctx, f_forcing=pod_cfgs[values[0]].f_forcing)
-    save_fig(fig, pod_dir, "temporal_coefficients")
-
-    power = {v: pod_res[v].power for v in values}
-    save_fig(plot_sectional_energy_overlayed(ctx, power),
-             pod_dir, "power_sectional_" + suffix)
-    save_fig(plot_sectional_energy_pcolormesh(ctx, power),
-             pod_dir, "power_sectional_mesh_" + suffix)
 
     # Spectral
     force_responses = {v: r.forcing_response for v, r in spec_res.items()}
@@ -780,6 +801,18 @@ def main():
                  "characteristic_length_vs_span")
     if ABSCISSA_COORD is AbcissaType.RED_VEL:
         save_fig(plot_red_vel_span(ctx), spec_dir, "red_vel_vs_span")
+
+    # POD
+    fig = plot_temporal_coefficients_overlayed(
+        pod_res, ctx, f_forcing=pod_cfgs[values[0]].f_forcing)
+    save_fig(fig, pod_dir, "temporal_coefficients")
+
+    power = {v: pod_res[v].power for v in values}
+    save_fig(plot_sectional_energy_overlayed(ctx, power),
+             pod_dir, "power_sectional_" + suffix)
+    save_fig(plot_sectional_energy_pcolormesh(ctx, power,
+                                              sheddings=sheddings),
+             pod_dir, "power_sectional_mesh_" + suffix)
 
     print("done")
 
