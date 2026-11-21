@@ -16,7 +16,7 @@ def summary_text(result: PODAnalysisResult, config: PODConfig) -> str:
     lines = _modes_section(result, config)
     if result.power is not None:
         lines += _power_section(result)
-    for section in (result.energy, result.phases):
+    for section in (result.force, result.energy, result.phases):
         if section is not None:
             lines += ["", *section.summary_lines()]
     return "\n".join(lines)
@@ -40,8 +40,9 @@ def _modes_section(result: PODAnalysisResult, config: PODConfig
             f"{f_dom:15.4f}"
             f"{f_dom/config.f_forcing:17.3f}")
 
-    lines += ["", f"Modes needed to capture 99% of the fluctuation energy: "
-                  f"{result.n99}"]
+    lines += ["", f"Modes needed to capture "
+                  f"{100 * (1 - result.tolerance):g}% of the fluctuation "
+                  f"energy: {result.n_required}"]
     if not result.preprocessing.scaling.is_identity:
         lines.append("(energy is that of the normalized fluctuation field)")
     return lines

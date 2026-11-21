@@ -238,7 +238,7 @@ The decisions that matter, all options of `GlobalPODConfig` / `viv gpod`:
 | `whole_periods`, `n_periods` | `True`, `None` | crop every case to a whole number of forcing periods (oldest samples dropped), or to exactly the last `n` periods. A partial cycle biases the mean and the energy integral |
 | `n_skip_overrides` | `{value: rows}` | per-value initial transient (a longer one at low wind speed, say) |
 | `n_modes_keep` | `None` | truncate the basis |
-| `force_tolerance`, `force_error_metrics` | `0.01`, `("rms", "energy")` | "modes required" criteria of the force field (below); `--force-tolerance`, `--force-metrics` |
+| `force_tolerance`, `force_error_metrics` (of `base`) | `0.01`, `("rms", "energy")` | "modes required" criteria of the force field (below). The same settings as `viv pod` (see "Reconstruction threshold and force error"); `--force-tolerance`, `--force-metrics`. `GlobalPODConfig.force_tolerance` / `.force_error_metrics` read them from `base` |
 | `energy_comparison_metrics` | `("rms", "total")` | "modes required" criteria of the energy injection (tolerance: `energy_tolerance` of `base`); `--compare-energy-metrics` |
 
 Per case the result also holds the **local POD** (`compute_local`), i.e. what
@@ -388,6 +388,36 @@ Things to keep in mind when reading the results:
 * The time coefficients of a case are *not* sortable by energy: the modes are
   ordered by pooled energy, and `case.pod.energy_frac` is that case's share.
 
+## Reconstruction threshold and force error
+
+How well a truncated POD reproduces the force field is judged with one
+user-set threshold, `PODConfig.force_tolerance` (`--force-tolerance`, default
+`0.01`, i.e. 99 %). It does two things:
+
+* it sets the number of modes the POD reports as needed for the fluctuation
+  energy: the smallest `r` that leaves at most `force_tolerance` of the energy
+  uncaptured (`result.n_required`, `result.tolerance`; "Modes needed to
+  capture 99% ..." in the summary). This count also feeds the power
+  cross-check and the force-orbit figure. It used to be fixed at 99 % (and
+  called `n99`; older `pod_results.npz` exports still load);
+* it is the tolerance of the **force-error analysis**
+  (`pod/force_error.py`, `result.force`): for every metric in
+  `force_error_metrics` (`--force-metrics`; `rms`: relative rms error of the
+  field, `energy`: share of the fluctuation energy not captured; empty =
+  analysis off) the error versus the number of modes and the modes needed to
+  meet the tolerance, in the normalised space and, if a normalisation is
+  applied, in physical units (N/m). It adds a block to `pod_summary.txt` and
+  the figure `11_force_reconstruction_error`.
+
+These are the settings `viv gpod` uses for its "modes required" comparison
+(`GlobalPODConfig.base`), so a POD and a global POD run with the same options
+count modes with the same criteria.
+
+    viv pod ... --force-tolerance 0.03 --force-metrics rms energy
+
+`energy_tolerance` is separate: it is the tolerance of the energy-injection
+analysis below.
+
 ## Energy injection and harmonic phase
 
 Two further POD diagnostics run in `analyse` (both configurable on
@@ -444,8 +474,8 @@ Every way to add a variant leaves the existing code untouched:
   `analyse` or `run` (default: read the `.1HY` files), so the pipeline also
   runs on in-memory data;
 * the *diagnostics* of `analyse_snapshots` are chosen with
-  `AnalysisOptions(energy=..., phases=..., power=...)` (`None` switches one
-  off) rather than through the whole `PODConfig`.
+  `AnalysisOptions(energy=..., phases=..., power=..., force=...)` (`None`
+  switches one off) rather than through the whole `PODConfig`.
 
 Shared with `viv_rom.gpod`: the `Registry`, the figure catalogue and the
 summary writer (`viv_rom/registry.py`, `figures.py`, `reporting.py`), the

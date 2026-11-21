@@ -14,6 +14,7 @@ from matplotlib.figure import Figure
 from viv_rom.domain.motion import ForcedMotion
 from viv_rom.pod.core import FieldInfo, PODResult
 from viv_rom.pod.energy_injection import EnergyInjection
+from viv_rom.pod.force_error import ForceError
 from viv_rom.pod.phase import HarmonicPhases
 from viv_rom.pod.power import PowerCheck
 from viv_rom.signal_utils import dominant_frequency
@@ -411,6 +412,41 @@ def plot_energy_reconstruction_error(energy: EnergyInjection,
     ax2.legend(fontsize=8)
     ax2.grid(alpha=.8, zorder=0)
 
+    fig.tight_layout()
+    return fig
+
+
+def plot_force_reconstruction_error(force: ForceError, n_show: int = 20
+                                    ) -> Figure:
+    """Reconstruction error of the force fluctuation against the number of
+    modes, one panel per error metric.
+
+    Each panel has one line per error space (normalised space and, if a
+    normalisation is applied, physical units), the tolerance, and a marker
+    at the number of modes that reaches it.
+    """
+    n_show = min(n_show, force.n_modes)
+    r = np.arange(0, n_show + 1)
+    metrics = force.metrics
+    fig, axes = plt.subplots(1, len(metrics), squeeze=False,
+                             figsize=(5.4 * len(metrics), 4.2))
+    for ax, metric in zip(axes[0], metrics):
+        for space in force.spaces:
+            curve = force.curve(space, metric)
+            line, = ax.semilogy(r, np.maximum(curve[:n_show + 1], 1e-16),
+                                "o-", ms=3, label=space)
+            n_req = force.modes_required(space, metric)
+            if n_req is not None and n_req <= n_show:
+                ax.plot(n_req, max(curve[n_req], 1e-16), "s", ms=9,
+                        mfc="none", color=line.get_color())
+        ax.axhline(force.tolerance, color="gray", ls="--", lw=1,
+                   label=f"tolerance ({100 * force.tolerance:g} %)")
+        ax.xaxis.set_major_locator(plt.MaxNLocator(integer=True))
+        ax.set_xlabel("Number of modes r (0 = mean field only)")
+        ax.set_ylabel(f"Relative {metric} error of the force fluctuation")
+        ax.set_title(f"Force reconstruction error ({metric})")
+        ax.legend(fontsize=8, title="error space", title_fontsize=8)
+        ax.grid(alpha=.8, zorder=0)
     fig.tight_layout()
     return fig
 

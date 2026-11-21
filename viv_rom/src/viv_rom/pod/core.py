@@ -156,6 +156,14 @@ class PODResult:
         """Smallest number of modes capturing ``threshold`` of the energy."""
         return int(np.searchsorted(self.cum_energy, threshold) + 1)
 
+    def modes_for_tolerance(self, tolerance: float = 0.01) -> int:
+        """Smallest number of modes that leave at most ``tolerance`` of the
+        fluctuation energy uncaptured (``0.01``: 99 % of the energy).
+
+        Capped at :attr:`n_modes` if the tolerance is below round-off.
+        """
+        return min(self.modes_for_energy(1.0 - tolerance), self.n_modes)
+
 
 def modes_within_tolerance(curve: np.ndarray, tolerance: float
                            ) -> int | None:

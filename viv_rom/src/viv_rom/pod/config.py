@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from viv_rom.config import CaseConfig
 from viv_rom.domain.frames import available_components
 from viv_rom.pod.energy_injection import resolve_metrics, resolve_reference
+from viv_rom.pod.force_error import available_force_metrics
 from viv_rom.pod.normalization import (RHO_AIR, Normalizer, make_normalizer)
 
 
@@ -66,6 +67,19 @@ class PODConfig(CaseConfig):
     energy_error_reference : {"peak", "local"} or callable
         Station errors are scaled by the peak ``|E|`` over the span
         (default) or by the local ``|E_j|``.
+    force_tolerance : float
+        The reconstruction threshold: the accepted reconstruction error of
+        the force fluctuation, 0.01 meaning 99 %. It sets the number of
+        modes reported as "needed" for the fluctuation energy (the share of
+        the energy left uncaptured is at most ``force_tolerance``) and is the
+        tolerance of the force-error analysis below.
+    force_error_metrics : sequence of str
+        The force errors that are compared with ``force_tolerance`` (see
+        :mod:`viv_rom.pod.force_error`): ``"rms"``, the rms error of the
+        field relative to the rms of the fluctuation, and ``"energy"``, the
+        share of the fluctuation energy that is not captured. Every metric is
+        evaluated in the normalised space and, if a normalisation is applied,
+        in physical units as well. Empty: no force-error analysis.
     phase_modes : int
         Number of leading modes whose temporal-coefficient phase is
         reported (0 disables the phase analysis).
@@ -85,6 +99,8 @@ class PODConfig(CaseConfig):
     energy_tolerance: float = 0.01
     energy_error_metrics: tuple = ("mean", "rms", "max")
     energy_error_reference: str | Callable = "peak"
+    force_tolerance: float = 0.01
+    force_error_metrics: tuple[str, ...] = ("rms", "energy")
     phase_modes: int = 4
     phase_harmonics: int = 3
     unwrap_phase: bool = False
@@ -108,6 +124,15 @@ class PODConfig(CaseConfig):
 
         if self.energy_tolerance < 0:
             raise ValueError("energy_tolerance must be non-negative.")
+        if self.force_tolerance < 0:
+            raise ValueError("force_tolerance must be non-negative.")
+        if isinstance(self.force_error_metrics, str):
+            self.force_error_metrics = (self.force_error_metrics,)
+        self.force_error_metrics = tuple(self.force_error_metrics)
+        for name in self.force_error_metrics:
+            if name not in available_force_metrics():
+                raise ValueError(f"Unknown force-error metric {name!r} "
+                                 f"(use one of {available_force_metrics()}).")
         if self.phase_modes < 0 or self.phase_harmonics < 1:
             raise ValueError("phase_modes must be >= 0 and phase_harmonics "
                              ">= 1.")

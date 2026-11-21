@@ -46,9 +46,16 @@ class AnalysisOptions(DiagnosticsOptions):
     station_y : float
         Spanwise position [m]; the first section at or beyond it is the one
         the time-series and orbit figures show.
+    tolerance : float
+        Reconstruction threshold (``PODConfig.force_tolerance``): the modes
+        reported as needed leave at most this share of the fluctuation
+        energy uncaptured.
     """
     power: PowerOptions | None = None
     station_y: float = 81.0
+    #: Reconstruction threshold: share of the fluctuation energy that may
+    #: stay uncaptured by the modes reported as "needed".
+    tolerance: float = 0.01
 
     @classmethod
     def from_config(cls, config: PODConfig) -> "AnalysisOptions":
@@ -56,10 +63,10 @@ class AnalysisOptions(DiagnosticsOptions):
         base = DiagnosticsOptions.from_config(config)
         return cls(
             n_modes_show=base.n_modes_show, energy=base.energy,
-            phases=base.phases,
+            phases=base.phases, force=base.force,
             power=PowerOptions(n_skip=config.n_skip, n_last=config.n_last)
             if config.do_power_check else None,
-            station_y=config.station_y)
+            station_y=config.station_y, tolerance=config.force_tolerance)
 
 
 def decompose(snapshots: Snapshots) -> tuple[PODResult, Preprocessing]:
@@ -102,17 +109,21 @@ def analyse_snapshots(snapshots: Snapshots,
     reconstruct = PhysicalReconstructor(pod, preprocessing)
     dominant_freqs = diagnostics.dominant_frequencies(
         pod.time_coeff, dt, options.n_modes_show)
-    n99 = pod.modes_for_energy(0.99)
+    n_required = pod.modes_for_tolerance(options.tolerance)
     station_index = station_index_of(y, options.station_y)
 
     power = None
     if options.power is not None:
-        power = diagnostics.power_check_of(snapshots, pod, reconstruct, n99,
-                                           options.power)
+        power = diagnostics.power_check_of(snapshots, pod, reconstruct,
+                                           n_required, options.power)
     energy = None
     if options.energy is not None:
         energy = diagnostics.energy_injection_of(snapshots, reconstruct,
                                                  options.energy)
+    force = None
+    if options.force is not None:
+        force = diagnostics.force_error_of(snapshots, pod, preprocessing,
+                                           options.force)
     phases = None
     if options.phases is not None:
         # orient the modes by their work alignment with the motion, so that
@@ -124,6 +135,7 @@ def analyse_snapshots(snapshots: Snapshots,
     return PODAnalysisResult(
         force_file=snapshots.force_file, field=snapshots.field,
         field_info=snapshots.field_info, preprocessing=preprocessing,
-        pod=pod, dominant_freqs=dominant_freqs, n99=n99, dt=dt,
+        pod=pod, dominant_freqs=dominant_freqs,
+        n_required=n_required, tolerance=options.tolerance, dt=dt,
         n_periods=n_periods, station_index=station_index, power=power,
-        energy=energy, phases=phases)
+        energy=energy, phases=phases, force=force)

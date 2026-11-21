@@ -13,6 +13,7 @@ import numpy as np
 from viv_rom.domain.data import ForceFieldFile, ForceFileView
 from viv_rom.pod.core import FieldInfo, PODResult
 from viv_rom.pod.energy_injection import EnergyInjection
+from viv_rom.pod.force_error import ForceError
 from viv_rom.pod.phase import HarmonicPhases
 from viv_rom.pod.power import PowerCheck
 from viv_rom.pod.preprocessing import PhysicalReconstructor, Preprocessing
@@ -51,24 +52,32 @@ class PODAnalysisResult(DecomposedCase):
         Decomposition of the preprocessed (fluctuation) field.
     dominant_freqs : ndarray
         Dominant frequency [Hz] of each reported mode.
-    n99 : int
-        Modes needed for 99 % of the energy.
+    n_required : int
+        Modes needed to capture ``1 - tolerance`` of the fluctuation energy
+        (99 % for the default tolerance of 0.01).
+    tolerance : float
+        The reconstruction threshold ``n_required`` refers to.
     dt, n_periods : float
     station_index : int
         Section used by the time-series and orbit figures.
-    power, energy, phases
+    power, energy, phases, force
         The optional diagnostics (``None`` if switched off).
     """
+    #: Former names of renamed fields, so older exports still load.
+    _legacy_field_names = {"n99": "n_required"}
+
     force_file: ForceFieldFile
     field: np.ndarray  # Raw (physical) snapshot matrix, shape (n_points, n_t)
     field_info: FieldInfo
     preprocessing: Preprocessing  # normalisation + mean applied before POD
     pod: PODResult  # decomposition of the preprocessed (fluctuation) field
     dominant_freqs: np.ndarray  # per reported mode [Hz]
-    n99: int  # modes needed for 99 % of the energy
+    n_required: int  # modes needed for 1 - tolerance of the energy
     dt: float
     n_periods: float
     station_index: int
     power: PowerCheck | None = None
     energy: EnergyInjection | None = None
     phases: HarmonicPhases | None = None
+    force: ForceError | None = None
+    tolerance: float = 0.01  # reconstruction threshold of n_required

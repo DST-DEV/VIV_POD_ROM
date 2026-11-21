@@ -10,7 +10,6 @@ from viv_rom.parameters import (PARAMETER_LABELS, SWEEP_PARAMETERS,  # noqa: F40
                                 parameter_label)
 from viv_rom.pod.config import PODConfig
 from viv_rom.pod.energy_injection import resolve_metrics
-from viv_rom.pod.force_error import available_force_metrics
 
 
 @dataclass
@@ -27,7 +26,10 @@ class GlobalPODConfig:
         Template for every simulation: case code (amplitude, pitch,
         inclination), data folder, trimming, force frame and field
         selection, normalisation (applied *per case*, with that case's wind
-        speed), energy and phase options. ``base.<parameter>`` is replaced by
+        speed), energy, force-error and phase options. The force-error
+        settings (``base.force_tolerance``, ``base.force_error_metrics``)
+        are also those of the "modes required" comparison of the global
+        basis with the local PODs. ``base.<parameter>`` is replaced by
         each of ``values``. A frame given by name (``base.frame``) is built
         for every simulation, so a frame that depends on the case (inflow,
         relative inflow) follows the swept parameter.
@@ -90,17 +92,6 @@ class GlobalPODConfig:
     energy_max_modes : int or None
         Limit the number of modes used in the per-case energy-injection
         analysis. If None all modes are kept. Defaults to all.
-    force_tolerance : float
-        Accepted reconstruction error of the force fluctuation for the
-        "modes required" comparison of the global basis with the local PODs;
-        0.01 means 99 %.
-    force_error_metrics : sequence of str
-        The force errors that are compared with ``force_tolerance`` (see
-        :mod:`viv_rom.pod.force_error`): ``"rms"``, the rms error of the
-        field relative to the rms of the fluctuation, and ``"energy"``, the
-        share of the fluctuation energy that is not captured. Every metric is
-        evaluated in the normalised space and, if a normalisation is applied,
-        in physical units as well. Empty: no force-error analysis.
     energy_comparison_metrics : sequence of str
         The energy-injection errors of that comparison (tolerance:
         ``base.energy_tolerance``): by default ``"rms"``, the rms over the
@@ -121,8 +112,6 @@ class GlobalPODConfig:
     compute_local: bool = True
     angle_modes: int = 4
     energy_max_modes: int | None = None
-    force_tolerance: float = 0.01
-    force_error_metrics: tuple[str, ...] = ("rms", "energy")
     energy_comparison_metrics: tuple[str, ...] = ("rms", "total")
 
     def __post_init__(self):
@@ -156,17 +145,20 @@ class GlobalPODConfig:
             raise ValueError("energy_max_modes must be >= 1.")
         self.n_skip_overrides = {int(k): int(v)
                                  for k, v in self.n_skip_overrides.items()}
-        if self.force_tolerance < 0:
-            raise ValueError("force_tolerance must be non-negative.")
-        self.force_error_metrics = tuple(self.force_error_metrics)
-        for name in self.force_error_metrics:
-            if name not in available_force_metrics():
-                raise ValueError(f"Unknown force-error metric {name!r} "
-                                 f"(use one of {available_force_metrics()}).")
         self.energy_comparison_metrics = tuple(self.energy_comparison_metrics)
         if self.energy_comparison_metrics:   # fail early on unknown names
             resolve_metrics(self.energy_comparison_metrics,
                             self.base.energy_error_reference)
+
+    @property
+    def force_tolerance(self) -> float:
+        """Accepted force reconstruction error (``base.force_tolerance``)."""
+        return self.base.force_tolerance
+
+    @property
+    def force_error_metrics(self) -> tuple[str, ...]:
+        """Force errors that are analysed (``base.force_error_metrics``)."""
+        return self.base.force_error_metrics
 
     def case_config(self, value: int) -> PODConfig:
         """Config of the single simulation at ``parameter = value``."""

@@ -5,7 +5,7 @@ file name (the number gives the order); the machinery is that of
 :mod:`viv_rom.figures`. Adding a figure means adding one decorated function;
 neither the pipeline nor the writer changes::
 
-    @register_figure("11_my_figure", when=lambda ctx: ctx.result.power)
+    @register_figure("12_my_figure", when=lambda ctx: ctx.result.power)
     def _my_figure(ctx):
         return my_plot(ctx.result)
 """
@@ -115,7 +115,7 @@ def _force_orbit(ctx: FigureContext) -> Figure:
     return plotting.plot_force_orbit(
         t=r.t, Fx=first, Fz=second, reconstruct=r.reconstruct,
         field_info=r.field_info, station=r.station_index,
-        r_values=(2, 4, r.n99))
+        r_values=(2, 4, r.n_required))
 
 
 @register_figure("06_power_vs_mode1",
@@ -149,3 +149,10 @@ def _energy_reconstruction_error(ctx: FigureContext) -> Figure:
                  when=lambda ctx: ctx.result.phases is not None)
 def _harmonic_phase(ctx: FigureContext) -> Figure:
     return plotting.plot_harmonic_phases(ctx.result.phases)
+
+
+@register_figure("11_force_reconstruction_error",
+                 when=lambda ctx: ctx.result.force is not None)
+def _force_reconstruction_error(ctx: FigureContext) -> Figure:
+    return plotting.plot_force_reconstruction_error(
+        ctx.result.force, n_show=max(20, ctx.result.n_required + 5))

@@ -2,7 +2,8 @@
 
 Each function answers one question about one simulation and takes exactly the
 options it needs (:class:`EnergyOptions`, :class:`PhaseOptions`,
-:class:`PowerOptions`), never the whole run configuration.
+:class:`PowerOptions`, :class:`ForceErrorOptions`), never the whole run
+configuration.
 :class:`DiagnosticsOptions` bundles the ones every method shares. ``None``
 switches a diagnostic off. The same functions serve the POD of a single
 simulation (:mod:`viv_rom.pod.analysis`) and the projection onto a global
@@ -18,9 +19,10 @@ import numpy as np
 from viv_rom.pod.core import PODResult
 from viv_rom.pod.energy_injection import (EnergyInjection,
                                           energy_injection_analysis)
+from viv_rom.pod.force_error import ForceError, force_error_analysis
 from viv_rom.pod.phase import HarmonicPhases, harmonic_phase_analysis
 from viv_rom.pod.power import PowerCheck, power_correlation_check
-from viv_rom.pod.preprocessing import PhysicalReconstructor
+from viv_rom.pod.preprocessing import PhysicalReconstructor, Preprocessing
 from viv_rom.pod.snapshots import Snapshots
 from viv_rom.signal_utils import dominant_frequency
 
@@ -39,6 +41,19 @@ class EnergyOptions:
     aggregators: tuple = ("mean", "rms", "max")
     reference: str | Callable = "peak"
     max_modes: int | None = None
+
+
+@dataclass(frozen=True)
+class ForceErrorOptions:
+    """Settings of the force-error analysis (see
+    :func:`~viv_rom.pod.force_error.force_error_analysis`).
+
+    ``spaces=None`` reports the normalised space and, if a normalisation is
+    applied, physical units.
+    """
+    tolerance: float = 0.01
+    metrics: tuple[str, ...] = ("rms", "energy")
+    spaces: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -75,10 +90,13 @@ class DiagnosticsOptions:
         Energy-injection analysis (``None``: skipped).
     phases : PhaseOptions or None
         Harmonic-phase analysis (``None``: skipped).
+    force : ForceErrorOptions or None
+        Reconstruction error of the force field (``None``: skipped).
     """
     n_modes_show: int = 4
     energy: EnergyOptions | None = None
     phases: PhaseOptions | None = None
+    force: ForceErrorOptions | None = None
 
     @classmethod
     def from_config(cls, config: "PODConfig", *, energy: bool = True,
@@ -106,7 +124,10 @@ class DiagnosticsOptions:
                 f_forcing=config.f_forcing, n_modes=config.phase_modes,
                 n_harmonics=config.phase_harmonics,
                 unwrap=config.unwrap_phase)
-            if config.phase_modes > 0 else None)
+            if config.phase_modes > 0 else None,
+            force=ForceErrorOptions(tolerance=config.force_tolerance,
+                                    metrics=config.force_error_metrics)
+            if config.force_error_metrics else None)
 
 
 # =============================================================================
@@ -145,6 +166,18 @@ def energy_injection_of(case: Snapshots, model: PhysicalReconstructor,
         y=case.y, t=case.t, vx=v1, vz=v2,
         tolerance=options.tolerance, aggregators=options.aggregators,
         reference=options.reference, max_modes=options.max_modes)
+
+
+def force_error_of(case: Snapshots, pod: PODResult,
+                   preprocessing: Preprocessing, options: ForceErrorOptions
+                   ) -> ForceError:
+    """Reconstruction error of the force field of ``case`` with the leading
+    modes of ``pod`` (its own POD or its projection onto a global basis;
+    ``preprocessing`` is the scaling and mean that go with it)."""
+    return force_error_analysis(
+        fluctuation=preprocessing.forward(case.field), modes=pod.modes,
+        scaling=preprocessing.scaling, tolerance=options.tolerance,
+        metrics=options.metrics, spaces=options.spaces)
 
 
 def harmonic_phases_of(time_coeff: np.ndarray, t: np.ndarray,

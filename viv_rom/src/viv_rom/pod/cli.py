@@ -10,6 +10,7 @@ from viv_rom.cli_common import (add_case_arguments, add_export_arguments,
 from viv_rom.pod.config import PODConfig, available_fields
 from viv_rom.pod.energy_injection import (available_metrics,
                                           available_references)
+from viv_rom.pod.force_error import available_force_metrics
 from viv_rom.pod.normalization import available_normalizers
 
 
@@ -56,6 +57,23 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
                         default=default_config.energy_error_reference,
                         help="station errors relative to the peak |E| or "
                              "the local |E_j|")
+    parser.add_argument("--force-tolerance", type=float,
+                        default=default_config.force_tolerance,
+                        help="reconstruction threshold: accepted "
+                             "reconstruction error of the force fluctuation "
+                             "(0.01 = 99%%). Sets the number of modes "
+                             "reported as needed for the fluctuation energy "
+                             "and the tolerance of the force-error analysis "
+                             "(default: %(default)s)")
+    parser.add_argument("--force-metrics", nargs="*",
+                        default=list(default_config.force_error_metrics),
+                        choices=available_force_metrics(),
+                        help="force errors compared with --force-tolerance: "
+                             "'rms' (relative rms error) and/or 'energy' "
+                             "(fluctuation energy not captured), each in the "
+                             "normalised space and in physical units; none "
+                             "skips the force-error analysis (default: "
+                             f"{' '.join(default_config.force_error_metrics)})")
     parser.add_argument("--phase-modes", type=int,
                         default=default_config.phase_modes,
                         help="leading modes whose coefficient phase is "
@@ -83,6 +101,8 @@ def build_config(args: argparse.Namespace) -> PODConfig:
             energy_tolerance=args.energy_tolerance,
             energy_error_metrics=tuple(args.energy_metrics),
             energy_error_reference=args.energy_reference,
+            force_tolerance=args.force_tolerance,
+            force_error_metrics=tuple(args.force_metrics),
             phase_modes=args.phase_modes,
             phase_harmonics=args.phase_harmonics,
             unwrap_phase=args.unwrap_phase)

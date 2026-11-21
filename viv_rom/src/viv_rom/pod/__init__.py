@@ -22,7 +22,8 @@ from viv_rom.pod.config import PODConfig
 from viv_rom.pod.core import (FieldInfo, PODResult, build_field_matrix,
                               compute_pod)
 from viv_rom.pod.diagnostics import (DiagnosticsOptions, EnergyOptions,
-                                     PhaseOptions, PowerOptions)
+                                     ForceErrorOptions, PhaseOptions,
+                                     PowerOptions)
 from viv_rom.pod.energy_injection import (AGGREGATORS, REFERENCES,
                                           SPAN_METRICS, EnergyInjection,
                                           FieldModel, available_aggregators,
@@ -77,8 +78,8 @@ __all__ = ["PODConfig", "FieldInfo", "PODResult", "build_field_matrix",
            "PhysicalReconstructor", "Preprocessing", "Preprocessor",
            "preprocess", "remove_mean", "CaseLoader", "Snapshots",
            "build_snapshots", "DecomposedCase", "PODAnalysisResult",
-           "DiagnosticsOptions", "EnergyOptions", "PhaseOptions",
-           "PowerOptions", "AnalysisOptions", "analyse_snapshots",
+           "DiagnosticsOptions", "EnergyOptions", "ForceErrorOptions",
+           "PhaseOptions", "PowerOptions", "AnalysisOptions", "analyse_snapshots",
            "decompose", "analyse", "run", "write_figures", "FigureContext",
            "register_figure", "available_figures"]
 

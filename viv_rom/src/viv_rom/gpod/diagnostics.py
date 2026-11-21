@@ -20,13 +20,12 @@ from viv_rom.gpod.results import LocalReference
 from viv_rom.gpod.snapshots import CaseSnapshots
 from viv_rom.pod import diagnostics as pod_diagnostics
 from viv_rom.pod.analysis import decompose
-from viv_rom.pod.diagnostics import (EnergyOptions, PhaseOptions,
-                                     coefficient_spectrum,
-                                     dominant_frequencies, energy_injection_of)
-from viv_rom.pod.core import PODResult
-from viv_rom.pod.force_error import ForceError, force_error_analysis
+from viv_rom.pod.diagnostics import (EnergyOptions, ForceErrorOptions,
+                                     PhaseOptions, coefficient_spectrum,
+                                     dominant_frequencies, energy_injection_of,
+                                     force_error_of)
 from viv_rom.pod.phase import HarmonicPhases
-from viv_rom.pod.preprocessing import PhysicalReconstructor, Preprocessing
+from viv_rom.pod.preprocessing import PhysicalReconstructor
 
 if TYPE_CHECKING:
     from viv_rom.gpod.config import GlobalPODConfig
@@ -37,19 +36,6 @@ __all__ = ["DiagnosticsOptions", "EnergyOptions", "ForceErrorOptions",
            "local_reference"]
 
 logger = logging.getLogger(__name__)
-
-
-@dataclass(frozen=True)
-class ForceErrorOptions:
-    """Settings of the force-error analysis (see
-    :func:`~viv_rom.pod.force_error.force_error_analysis`).
-
-    ``spaces=None`` reports the normalised space and, if a normalisation is
-    applied, physical units.
-    """
-    tolerance: float = 0.01
-    metrics: tuple[str, ...] = ("rms", "energy")
-    spaces: tuple[str, ...] | None = None
 
 
 def _with_metrics(options: EnergyOptions, metrics: Sequence) -> EnergyOptions:
@@ -64,7 +50,8 @@ class DiagnosticsOptions(pod_diagnostics.DiagnosticsOptions):
     """Which diagnostics to attach to a projected simulation.
 
     Besides those of :class:`viv_rom.pod.diagnostics.DiagnosticsOptions`
-    (``n_modes_show``, ``energy``, ``phases``; ``None`` switches one off):
+    (``n_modes_show``, ``energy``, ``phases``, ``force``; ``None`` switches
+    one off; the force-error settings are those of ``config.base``):
 
     Attributes
     ----------
@@ -72,11 +59,8 @@ class DiagnosticsOptions(pod_diagnostics.DiagnosticsOptions):
         Also decompose the simulation on its own (the reference for the
         global basis. Its energy-injection and force-error analyses use
         ``energy`` and ``force``).
-    force : ForceErrorOptions or None
-        Reconstruction error of the force field (``None``: skipped).
     """
     local_reference: bool = False
-    force: ForceErrorOptions | None = None
 
     @classmethod
     def from_config(cls, config: "GlobalPODConfig", *, energy: bool = True,
@@ -102,9 +86,7 @@ class DiagnosticsOptions(pod_diagnostics.DiagnosticsOptions):
             n_modes_show=base.n_modes_show, energy=energy_options,
             phases=base.phases,
             local_reference=config.compute_local if local is None else local,
-            force=ForceErrorOptions(tolerance=config.force_tolerance,
-                                    metrics=config.force_error_metrics)
-            if config.force_error_metrics else None)
+            force=base.force)
 
 
 def harmonic_phases_of(case: CaseSnapshots, time_coeff: np.ndarray,
@@ -118,18 +100,6 @@ def harmonic_phases_of(case: CaseSnapshots, time_coeff: np.ndarray,
         logger.warning("  case %s: phase analysis skipped (%s)", case.value,
                        err)
         return None
-
-
-def force_error_of(case: CaseSnapshots, pod: PODResult,
-                   preprocessing: Preprocessing, options: ForceErrorOptions
-                   ) -> ForceError:
-    """Reconstruction error of the force field of ``case`` with the leading
-    modes of ``pod`` (its own POD or its projection onto a global basis;
-    ``preprocessing`` is the scaling and mean that go with it)."""
-    return force_error_analysis(
-        fluctuation=preprocessing.forward(case.field), modes=pod.modes,
-        scaling=preprocessing.scaling, tolerance=options.tolerance,
-        metrics=options.metrics, spaces=options.spaces)
 
 
 def local_reference(case: CaseSnapshots,
