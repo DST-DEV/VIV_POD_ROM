@@ -326,9 +326,17 @@ in `04_modes_required` (force error per space and metric, energy-injection
 errors) are evaluated for *all* simulations. The summary and figures show
 
 * `members`: the modes the basis needs for the simulations *in* it, next to
-  the two limits of those simulations, `max_i r_i` (a shared subspace) and
-  `sum_i r_i` (orthogonal subspaces), with `r_i` the modes of simulation `i`'s
-  own POD. The *sharing index* `(sum r_i - members) / (sum r_i - max r_i)` is 1
+  the limits of those simulations, with `r_i` the modes of simulation `i`'s
+  own POD: `max_i r_i` (a shared subspace), `sum_i r_i` (orthogonal
+  subspaces) and `ranked` (orthogonal subspaces, upper bound). `sum_i r_i` is
+  not a strict bound: for orthogonal subspaces the pooled POD merely merges the
+  local spectra (`w_i sigma_ik^2`, `w_i` the case weights), so an unneeded mode
+  of one simulation can outrank a needed mode of another. `ranked` is the
+  largest rank, in the merged and sorted spectrum, of the weakest mode any
+  simulation needs (`merged_rank_bound`, `ConvergenceResult.local_ranked`; exact
+  for `centering="case"`). It is at least `sum_i r_i`; the gap is the cost of
+  the ranking. `sum_i r_i` and `ranked` are capped at the modes of the basis.
+  The *sharing index* `(sum r_i - members) / (sum r_i - max r_i)` is 1
   for a shared and 0 for an orthogonal subspace. It is not confined to [0, 1]:
   the pooled POD is optimal for the pooled energy, not for every case;
 * `pool`: the modes the basis needs for the whole pool, seen or not, and the

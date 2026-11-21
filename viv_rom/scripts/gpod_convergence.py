@@ -77,7 +77,7 @@ DATA_DIRS: dict[Sweep, Path] = {
 }
 
 POD_FIELD = "combined"
-NORMALIZER = ("dynamic_pressure", "work")
+NORMALIZER = ("dynamic_pressure",)
 FRAME = "blade"
 
 R_ROOT = 2.8       # [m] Blade root radius
@@ -99,14 +99,14 @@ WEIGHTING = "time_average"   # "time_average", "snapshots" or "unit_energy"
 N_MODES_MAX = 100            # Modes of the basis that are analysed (None: all)
 
 # Accepted reconstruction errors (0.01 = 99 %)
-FORCE_TOLERANCE = 0.1
+FORCE_TOLERANCE = 0.03
 FORCE_METRICS = ("rms", "energy")  # relative rms error / energy not captured
-ENERGY_TOLERANCE = 0.1
+ENERGY_TOLERANCE = 0.03
 ENERGY_METRICS = ("rms", "total")  # spanwise rms / span-integrated
 
 # First simulation of the basis: "middle", "first", "last", "most_demanding"
 # (needs the most modes on its own) or "value" (then set START_VALUE)
-START = "middle"
+START = "last"
 START_VALUE: int | None = None
 
 # Criterion that selects the next simulation, e.g. "force/normalized/rms",
@@ -184,7 +184,8 @@ def base_config(sweep: Sweep) -> PODConfig:
         n_skip=N_SKIP, y_root=R_ROOT, f_forcing=F_FORCING,
         blade_file=BLADE_FILE, frame=FRAME, field=POD_FIELD,
         normalization=normalizer,
-        energy_tolerance=ENERGY_TOLERANCE, do_power_check=False,
+        energy_tolerance=ENERGY_TOLERANCE, force_tolerance=FORCE_TOLERANCE,
+        force_error_metrics=FORCE_METRICS, do_power_check=False,
         **BASE_PARAMS)
 
 
@@ -206,9 +207,7 @@ def build_config(sweep: Sweep = SWEEP) -> ConvergenceConfig:
     pod = GlobalPODConfig(
         base=base, parameter=sweep.key, values=sweep_values(sweep, base),
         centering=CENTERING, weighting=WEIGHTING, compute_local=True,
-        n_modes_keep=N_MODES_MAX, force_tolerance=FORCE_TOLERANCE,
-        force_error_metrics=FORCE_METRICS,
-        energy_comparison_metrics=ENERGY_METRICS)
+        n_modes_keep=N_MODES_MAX, energy_comparison_metrics=ENERGY_METRICS)
     return ConvergenceConfig(
         pod=pod, selection=SELECTION_CRITERION, n_modes_select=N_MODES_SELECT,
         start=START, start_value=START_VALUE, n_modes_max=N_MODES_MAX,

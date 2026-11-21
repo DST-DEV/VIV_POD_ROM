@@ -15,7 +15,7 @@ from matplotlib import colors
 from matplotlib.figure import Figure
 
 from viv_rom.gpod.convergence import ConvergenceResult, CriterionInfo
-from viv_rom.parameters import parameter_label
+from viv_rom.parameters import parameter_label, sweep_parameter
 
 
 def _grid(criteria: Sequence[CriterionInfo], sharey: bool = False
@@ -42,27 +42,65 @@ def _style_cases_axis(ax: plt.Axes, result: ConvergenceResult) -> None:
     ax.grid(alpha=.8, zorder=0)
 
 
+def _step_labels(result: ConvergenceResult) -> list[str]:
+    """Tick label of every step: the number of simulations in the basis and,
+    below it, the sweep value that was added (``"3\\n+14"``)."""
+    return [f"{step.n_cases}\n+{step.added:g}" for step in result.steps]
+
+
+def _bottom_axes(panels: Sequence[tuple[CriterionInfo, plt.Axes]]
+                 ) -> list[plt.Axes]:
+    """The lowest visible panel of every column (the ones that carry the
+    tick labels and the x label of a figure with shared x axes)."""
+    lowest: dict[int, plt.Axes] = {}
+    for _, ax in panels:
+        spec = ax.get_subplotspec()
+        col = spec.colspan.start
+        if col not in lowest or spec.rowspan.start > \
+                lowest[col].get_subplotspec().rowspan.start:
+            lowest[col] = ax
+    return list(lowest.values())
+
+
 def plot_modes_vs_cases(result: ConvergenceResult) -> Figure:
     """Modes the basis needs versus the number of simulations in it.
 
     One panel per criterion. Solid: modes needed for the simulations *in*
-    the basis; dashed: for the whole pool (also those not yet in the basis;
-    no marker where the tolerance is not reached). The dotted lines are the
-    two limits of the simulations in the basis: ``max_i r_i`` (they share one
-    subspace) and ``sum_i r_i`` (their subspaces are orthogonal); between
-    them the basis is partly shared.
+    the basis; dash-dotted: for the whole pool (also those not yet in the
+    basis; no marker where the tolerance is not reached). The other lines
+    are the limits for the simulations in the basis, all capped at the
+    modes of the basis:
+
+    * ``max_i r_i`` (dotted, grey): the simulations share one subspace;
+    * ``sum_i r_i`` (dotted, red): their subspaces are mutually orthogonal;
+    * the ranked bound (dashed, dark red): orthogonal subspaces, where the
+      pooled POD merges the local spectra and so may rank unneeded modes of
+      one simulation above needed ones of another. The shaded region between
+      it and ``sum_i r_i`` is the cost of that ranking.
+
+    Between ``max_i r_i`` and ``sum_i r_i`` the basis is partly shared. The
+    tick labels give the number of simulations and, below it, the sweep value
+    that was added at that step.
     """
     fig, panels = _grid(result.criteria)
     n = result.n_cases
     for c, ax in panels:
         top, total = result.local_max(c.key), result.local_sum(c.key)
-        ok = (top >= 0) & (total >= 0)
-        ax.fill_between(n[ok], top[ok], total[ok], color="0.85", zorder=1,
-                        label="between the bounds")
+        ranked = result.local_ranked(c.key)
+        # (A cap at the modes of the basis can push ``sum_i r_i`` below
+        # ``max_i r_i``, which is not a region worth shading.)
+        shared = (top >= 0) & (total >= top)
+        ax.fill_between(n[shared], top[shared], total[shared], color="0.85",
+                        zorder=1, label="partly shared subspaces")
+        ranking = (total >= 0) & (ranked >= 0)
+        ax.fill_between(n[ranking], total[ranking], ranked[ranking],
+                        color="C3", alpha=.18, lw=0, zorder=1,
+                        label="cost of the ranking")
         for counts, style, label, kw in (
                 (top, ":", r"shared subspace: $\max_i r_i$", dict(c="0.3")),
                 (total, ":", r"orthogonal: $\sum_i r_i$", dict(c="C3")),
-                (result.pool_required(c.key), "d--", "basis, whole pool",
+                (ranked, "--", "orthogonal, ranked", dict(c="darkred")),
+                (result.pool_required(c.key), "d-.", "basis, whole pool",
                  dict(c="C1", ms=4)),
                 (result.basis_required(c.key), "o-", "basis, its simulations",
                  dict(c="C0", ms=4))):
@@ -72,13 +110,21 @@ def plot_modes_vs_cases(result: ConvergenceResult) -> Figure:
         ax.set_ylabel("Number of modes")
         ax.yaxis.set_major_locator(plt.MaxNLocator(integer=True))
         _style_cases_axis(ax, result)
-    for _, ax in panels:
-        if ax.get_subplotspec().is_last_row():
-            ax.set_xlabel("Simulations in the basis")
+
+    # Tick labels with the simulation added at each step. The panels share
+    # their x axis, so only the lowest panel of a column shows them, and one
+    # label per step in two short lines never overlaps its neighbours; with
+    # many steps the font shrinks.
+    spec = sweep_parameter(result.parameter)
+    font = 8 if len(n) <= 16 else 6.5
+    for ax in _bottom_axes(panels):
+        ax.set_xticklabels(_step_labels(result), fontsize=font)
+        ax.tick_params(labelbottom=True)
+        ax.set_xlabel(f"Simulations in the basis, and the {spec.title} "
+                      f"[{spec.unit}] added at the step (+)")
     handles, labels = panels[0][1].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="lower center", ncol=len(labels),
-               fontsize=8)
-    fig.tight_layout(rect=(0, 0.04, 1, 1))
+    fig.legend(handles, labels, loc="lower center", ncol=3, fontsize=8)
+    fig.tight_layout(rect=(0, 0.08, 1, 1))
     return fig
 
 

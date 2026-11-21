@@ -4,8 +4,11 @@ If the simulations of a sweep shared one subspace, a basis fitted to some of
 them would reproduce the others, and the number of modes that the basis needs
 for a given accuracy would be the largest number any single simulation needs
 (``max_i r_i``, the number of its own POD). If their subspaces were mutually
-orthogonal, every new simulation would add its own modes, and the basis would
-need ``sum_i r_i``. This module measures where a sweep lies between the two
+orthogonal, every new simulation would add its own modes: at least
+``sum_i r_i`` of them, and more if the pooled POD ranks unneeded modes of one
+simulation above needed modes of another (``ConvergenceResult.local_ranked``
+merges the local spectra to get that bound). All bounds are capped at the
+modes of the basis. This module measures where a sweep lies between the limits
 by building the basis *greedily*, as in the "worst-first" construction of
 global bases in the literature on POD of wind-turbine wakes (Moreno et al.):
 
@@ -19,7 +22,8 @@ force error in every error space and metric, the energy-injection errors) are
 evaluated for *all* simulations of the pool, so one can read off
 
 * how many modes the basis needs for the simulations it contains, against
-  the two bounds ``max_i r_i`` and ``sum_i r_i`` of those simulations,
+  the bounds ``max_i r_i``, ``sum_i r_i`` and the ranked orthogonal bound
+  of those simulations,
 * how many it needs for the whole pool, and
 * how well it reproduces the simulations it has not seen yet.
 
@@ -187,8 +191,11 @@ class ConvergenceStep:
         Sweep values in the basis, in the order they were added.
     n_modes : int
         Modes of the basis (analysed).
-    pooled_n99 : int or None
-        Modes for 99 % of the pooled energy of the simulations in the basis.
+    n_modes_total : int
+        Modes of the basis (total).
+    pooled_tolerance : int or None
+        Modes to reach the force tolerance of the pooled energy of the
+        simulations in the basis.
     n_select : int
         Number of modes at which the pool was compared for the selection.
     selection_error : ndarray, shape (n_pool,)
@@ -203,16 +210,22 @@ class ConvergenceStep:
     curves : dict of {str: ndarray, shape (n_pool, n_modes + 1)}
         Per criterion: error of every simulation versus the number of modes
         ``r = 0..n_modes`` of this basis (``nan`` where not analysed).
+    weights : ndarray, shape (n_cases,)
+        Weights ``w_c`` of the simulations in the pooled covariance of this
+        basis, in the order of ``included`` (needed to rank the local
+        singular values the way the global POD does).
     """
     added: int
     included: tuple[int, ...]
     n_modes: int
-    pooled_n99: int | None
+    n_modes_total: int
+    pooled_tolerance: int | None
     n_select: int
     selection_error: np.ndarray
     next_value: int | None
     required: dict[str, np.ndarray]
     curves: dict[str, np.ndarray]
+    weights: np.ndarray
 
     @property
     def n_cases(self) -> int:
@@ -234,6 +247,10 @@ class ConvergenceResult:
     local_required : dict of {str: ndarray of int, shape (n_pool,)}
         Per criterion: modes each simulation needs with its *own* POD
         (``r_i``; ``-1``: not reached).
+    local_sigma : tuple of ndarray
+        Singular values of each simulation's own POD (in the order of
+        ``values``), the same normalisation as the pooled matrix before the
+        case weights are applied.
     steps : tuple of ConvergenceStep
     report_ranks : tuple of int
         Numbers of modes at which the unseen errors are reported.
@@ -245,6 +262,7 @@ class ConvergenceResult:
     criteria: tuple[CriterionInfo, ...]
     selection: str
     local_required: dict[str, np.ndarray]
+    local_sigma: tuple[np.ndarray, ...]
     steps: tuple[ConvergenceStep, ...]
     report_ranks: tuple[int, ...]
     missing: tuple[int, ...] = ()
@@ -307,19 +325,62 @@ class ConvergenceResult:
             lambda i: self.local_required[key][self.included_mask(i)],
             np.max)
 
+    def _cap(self, counts: np.ndarray) -> np.ndarray:
+        """``counts`` limited to the modes of the basis of each step (a
+        basis cannot hold more); ``-1`` (not reached) stays."""
+        n_modes = np.array([s.n_modes_total for s in self.steps])
+        return np.where(counts >= 0, np.minimum(counts, n_modes), -1)
+
     def local_sum(self, key: str) -> np.ndarray:
-        """Per step ``sum_i r_i`` over the simulations in the basis: what it
-        would need if their subspaces were mutually orthogonal."""
-        return self._reduce(
+        """Per step ``sum_i r_i`` over the simulations in the basis: the
+        modes it would need if their subspaces were mutually orthogonal *and*
+        every simulation's modes came in one block. Capped at the modes of
+        the basis.
+
+        This is not a strict upper bound: the pooled POD ranks the modes of
+        all simulations by their singular values, so unimportant modes of
+        one simulation can precede the needed modes of another. See
+        :meth:`local_ranked` for the bound that accounts for that.
+        """
+        return self._cap(self._reduce(
             lambda i: self.local_required[key][self.included_mask(i)],
-            np.sum)
+            np.sum))
+
+    def local_ranked(self, key: str) -> np.ndarray:
+        """Per step the modes the basis would need if the subspaces of the
+        simulations in it were mutually orthogonal (the upper bound for
+        orthogonal subspaces), capped at the modes of the basis.
+
+        For orthogonal subspaces the pooled POD only merges the local ones:
+        its eigenvalues are the local ones, ``w_i sigma_ik**2``, sorted in
+        descending order (``w_i``: case weights of the pooled matrix).
+        Simulation ``i`` needs its first ``r_i`` local modes, i.e. the global
+        basis up to the rank of the weakest of them in the merged list; the
+        basis has to serve all simulations, so the largest of these ranks is
+        the number of modes (see :func:`merged_rank_bound`). It is at least
+        ``sum_i r_i`` and larger as soon as an unneeded mode of one
+        simulation outranks a needed one of another.
+
+        Exact for centering ``"case"``, where the local fluctuations are the
+        blocks of the pooled matrix; for other centerings an approximation.
+        """
+        index = {int(v): j for j, v in enumerate(self.values)}
+        bounds = []
+        for step in self.steps:
+            pool = [index[v] for v in step.included]
+            bounds.append(merged_rank_bound(
+                [self.local_sigma[j] for j in pool], step.weights,
+                self.local_required[key][pool]))
+        return self._cap(np.array(bounds, dtype=int))
 
     def sharing_index(self, key: str) -> np.ndarray:
         """Per step where the basis lies between the two bounds,
 
         ``(sum_i r_i - N) / (sum_i r_i - max_i r_i)``
 
-        with ``N`` the modes it needs for its own simulations: 1 means the
+        with ``N`` the modes it needs for its own simulations (``sum_i r_i``
+        as in :meth:`local_sum`, i.e. capped at the modes of the basis): 1
+        means the
         simulations behave as if they shared one subspace, 0 as if they were
         orthogonal. ``nan`` where the bounds coincide (one simulation, or
         simulations with the same count) or a count is missing. Not limited
@@ -365,6 +426,56 @@ class ConvergenceResult:
 # =============================================================================
 # The algorithm
 # =============================================================================
+def merged_rank_bound(sigmas: Sequence[np.ndarray],
+                      weights: Sequence[float], counts: Sequence[int]) -> int:
+    """Modes a pooled basis needs if the simulations' subspaces are
+    mutually orthogonal.
+
+    The eigenvalues of the pooled covariance ``sum_i w_i D_i D_i^T`` are then
+    the local ones, ``w_i sigma_ik**2``. The basis orders them by size, and
+    contains the first ``N`` of them. Simulation ``i`` is reproduced as well
+    as by its own POD once all of its first ``counts[i]`` modes are in, so
+    ``N`` has to reach the rank of the weakest of them in the merged list;
+    the largest such rank over all simulations is returned.
+
+    Parameters
+    ----------
+    sigmas : sequence of ndarray
+        Singular values of the local POD of every simulation (descending).
+    weights : sequence of float
+        Their weights ``w_i`` in the pooled covariance.
+    counts : sequence of int
+        Modes ``r_i`` each simulation needs with its own POD (``-1``: never
+        reached).
+
+    Returns
+    -------
+    int
+        ``-1`` if a count is ``-1``, else the number of modes (0 if no
+        simulation needs a mode). Equal eigenvalues count as ahead of each
+        other, so the result is the largest the ordering can make it.
+    """
+    counts = np.asarray(counts, dtype=int)
+    if np.any(counts < 0):
+        return -1
+    # Eigenvalues of every simulation in the normalisation of the pooled
+    # matrix, and all of them in one list: the global spectrum.
+    eigenvalues = [w * np.asarray(sig, dtype=float) ** 2
+                   for w, sig in zip(weights, sigmas)]
+    merged = np.concatenate(eigenvalues)
+    worst = 0
+    for eig, r in zip(eigenvalues, counts):
+        if r == 0:
+            continue                  # needs nothing but the mean field
+        # The weakest mode simulation i needs, and its rank in the merged
+        # list: how many eigenvalues are at least as large (the relative
+        # tolerance keeps round-off from splitting equal eigenvalues).
+        weakest = eig[min(r, len(eig)) - 1]
+        worst = max(worst, int(np.count_nonzero(
+            merged >= weakest * (1 - 1e-9))))
+    return worst
+
+
 def _required(items: Sequence, spec: CriterionSpec) -> np.ndarray:
     counts = [spec.count(item) for item in items]
     # ``None`` (tolerance not reached with the modes analysed, or not
@@ -483,6 +594,10 @@ def run_convergence(cases: Sequence[CaseSnapshots], config: ConvergenceConfig,
         raise ValueError(f"Unknown selection criterion {selection!r} (use "
                          f"one of {keys}).")
     local_required = {s.key: _required(local, s) for s in specs}
+    # Singular values of the local PODs: they let the result rank the local
+    # modes the way the pooled POD would if the subspaces were orthogonal
+    # (ConvergenceResult.local_ranked).
+    local_sigma = tuple(np.asarray(l.pod.sigma) for l in local)
 
     # 3. The first simulation
     # "Difficulty" = modes a simulation needs on its own for the selection
@@ -500,6 +615,7 @@ def run_convergence(cases: Sequence[CaseSnapshots], config: ConvergenceConfig,
     # ``members``: indices of the simulations in the basis, in the order they
     # were added. One pass of the loop is one step of the result.
     members = [first]
+    n_modes_total = cases[first].field.shape[0]
     steps: list[ConvergenceStep] = []
     while True:
         # (a) Fit the global basis to the current members only. The weights
@@ -542,10 +658,11 @@ def run_convergence(cases: Sequence[CaseSnapshots], config: ConvergenceConfig,
         steps.append(ConvergenceStep(
             added=int(values[members[-1]]),
             included=tuple(int(values[i]) for i in members),
-            n_modes=basis.n_modes, pooled_n99=basis.modes_for_energy(0.99),
+            n_modes=basis.n_modes, n_modes_total=n_modes_total,
+            pooled_tolerance=basis.modes_for_energy(1.0 - pod.force_tolerance),
             n_select=rank, selection_error=error,
             next_value=None if nxt is None else int(values[nxt]),
-            required=required, curves=curves))
+            required=required, curves=curves, weights=basis.weights))
         # Progress line: modes needed by the members and by the whole pool
         # for the selection criterion (- = not reached).
         logger.info("  %2d simulation(s) in the basis (added %s = %s): "
@@ -566,7 +683,7 @@ def run_convergence(cases: Sequence[CaseSnapshots], config: ConvergenceConfig,
         criteria=tuple(CriterionInfo(s.key, s.quantity, s.label,
                                      s.tolerance) for s in specs),
         selection=selection, local_required=local_required,
-        steps=tuple(steps), report_ranks=(1,),
+        local_sigma=local_sigma, steps=tuple(steps), report_ranks=(1,),
         missing=tuple(int(m) for m in missing))
     return _with_ranks(result, config)
 

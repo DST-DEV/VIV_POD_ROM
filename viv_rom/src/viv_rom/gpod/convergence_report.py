@@ -80,7 +80,7 @@ def _order_section(result: ConvergenceResult) -> list[str]:
              "projection first):",
              f"{'step':>4} {spec.symbol + ' added':>12} {'cases':>6} "
              f"{'modes':>6} {'error when chosen %':>20} "
-             f"{'pooled 99% modes':>17}"]
+             f"{'pooled modes for force tolerance':>17}"]
     index = {int(v): i for i, v in enumerate(result.values)}
     for i, step in enumerate(result.steps):
         if i == 0:
@@ -92,7 +92,8 @@ def _order_section(result: ConvergenceResult) -> list[str]:
         lines.append(
             f"{i + 1:4d} {step.added:12g} {step.n_cases:6d} "
             f"{'' if modes is None else modes:>6} {_pct(chosen):>20} "
-            f"{'-' if step.pooled_n99 is None else step.pooled_n99:>17}")
+            f"{'-' if step.pooled_tolerance is None
+               else step.pooled_tolerance:>17}")
     lines.append(f"(error when chosen: '{result.criterion(key).label}' of "
                  "the simulation with the basis before it was added, at "
                  "'modes' modes)")
@@ -105,7 +106,7 @@ def _overview_section(result: ConvergenceResult) -> list[str]:
     spec = sweep_parameter(result.parameter)
     lines = ["Modes required, all criteria:",
              f"{'criterion':<58} {'local r_i':>11} {'max r_i':>8} "
-             f"{'sum r_i':>8} {'basis':>6} {'sharing':>8} "
+             f"{'sum r_i':>8} {'ranked':>7} {'basis':>6} {'sharing':>8} "
              f"{'pool complete from':>19}"]
     for c in result.criteria:
         local = result.local_required[c.key]
@@ -120,12 +121,16 @@ def _overview_section(result: ConvergenceResult) -> list[str]:
             f"{c.title:<58.58} {span:>11} "
             f"{_modes(result.local_max(c.key)[last]):>8} "
             f"{_modes(result.local_sum(c.key)[last]):>8} "
+            f"{_modes(result.local_ranked(c.key)[last]):>7} "
             f"{_modes(result.pool_required(c.key)[last]):>6} "
             f"{_index(result.sharing_index(c.key)[last]):>8} "
             f"{when:>19}")
     lines += [f"(local r_i: modes each simulation needs with its own POD, "
-              f"min-max; max / sum r_i: bounds for all {spec.symbol} of the "
-              "last step; basis: modes the final basis needs for all "
+              f"min-max; max / sum r_i / ranked: bounds for all {spec.symbol} "
+              "of the last step (shared subspace, orthogonal subspaces, "
+              "orthogonal subspaces with the local spectra merged and ranked; "
+              "the last two capped at the modes of the basis); basis: modes "
+              "the final basis needs for all "
               "simulations; sharing: 1 = shared subspace, 0 = orthogonal "
               "subspaces; pool complete from: number of simulations (modes) "
               "after which the basis reaches the tolerance for the whole "
@@ -140,11 +145,12 @@ def _criterion_section(result: ConvergenceResult, criterion: CriterionInfo
     basis = result.basis_required(key)
     pool = result.pool_required(key)
     top, total = result.local_max(key), result.local_sum(key)
+    ranked = result.local_ranked(key)
     sharing = result.sharing_index(key)
     unseen = {r: result.unseen_error(key, r) for r in ranks}
 
     head = (f"{'step':>4} {'cases':>6} {'members':>8} {'pool':>6} "
-            f"{'max r_i':>8} {'sum r_i':>8} {'sharing':>8}")
+            f"{'max r_i':>8} {'sum r_i':>8} {'ranked':>7} {'sharing':>8}")
     head += "".join(f"  unseen max % @{r:<3d}" for r in ranks)
     lines = [f"[{criterion.key}] {criterion.title}"
              + ("   <- selection criterion"
@@ -153,14 +159,17 @@ def _criterion_section(result: ConvergenceResult, criterion: CriterionInfo
     for i, step in enumerate(result.steps):
         row = (f"{i + 1:4d} {step.n_cases:6d} {_modes(basis[i]):>8} "
                f"{_modes(pool[i]):>6} {_modes(top[i]):>8} "
-               f"{_modes(total[i]):>8} {_index(sharing[i]):>8}")
+               f"{_modes(total[i]):>8} {_modes(ranked[i]):>7} "
+               f"{_index(sharing[i]):>8}")
         for r in ranks:
             worst = (np.nanmax(unseen[r][i])
                      if not np.all(np.isnan(unseen[r][i])) else np.nan)
             row += f"  {_pct(worst):>16}"
         lines.append(row)
     lines += ["(members: modes the basis needs for the simulations in it; "
-              "pool: for all simulations, seen or not; unseen max: largest "
+              "pool: for all simulations, seen or not; max / sum r_i / "
+              "ranked: "
+              "bounds for the simulations in the basis; unseen max: largest "
               "error of the simulations not in the basis)", ""]
     return lines
 
@@ -169,4 +178,8 @@ def _reading_hint(result: ConvergenceResult) -> list[str]:
     return ["Reading the tables: if the simulations share a subspace, "
             "'members' stays near 'max r_i' as simulations are added "
             "(sharing near 1); if every simulation brings structures of its "
-            "own, it grows like 'sum r_i' (sharing near 0)."]
+            "own, it grows like 'sum r_i' (sharing near 0), or beyond it up "
+            "to 'ranked': the pooled POD sorts the modes of all simulations "
+            "by their singular values, so unneeded modes of one simulation "
+            "can precede needed ones of another (sum r_i is therefore not a "
+            "strict bound, 'ranked' is the bound for orthogonal subspaces)."]
