@@ -1,8 +1,8 @@
 """Reconstruction-error curves of the global POD basis.
 
-Runs the global POD (``gpod``) and the leave-one-out analysis (``loo``) of a
-parameter sweep and plots, for each error metric, the reconstruction error
-versus the number of global modes:
+Runs the global POD (``gpod``), the leave-one-out analysis (``loo``) and the
+local PODs (``local``) of a parameter sweep and plots, for each error metric,
+the reconstruction error versus the number of modes:
 
 * normalized force field   (space the POD is computed in)
 * physical force field     (N/m; only if a normalisation is applied)
@@ -12,11 +12,14 @@ versus the number of global modes:
 Every figure has one line per simulation, a shaded band between the smallest
 and largest error over the simulations and horizontal dashed lines at the
 error thresholds. The x-axis extends to the number of modes at which the
-slowest simulation reaches the strictest threshold.
+slowest simulation reaches the strictest threshold, either for every plot
+separately or, with ``X_AXIS = "shared"``, as the largest of the gpod, loo
+and local plots of a metric (same limits, directly comparable).
 
 Output (folder ``.../gpod_error_curves`` of the sweep):
 
-* ``error_curves_<gpod|loo>_<metric>.png``   one figure per analysis & metric
+* ``error_curves_<gpod|loo|local>_<metric>.png``   one figure per analysis
+  and metric
 * ``error_curves_modes_required.txt``        tables: modes needed per
   threshold (one row per threshold, one column per simulation, plus the
   minimum and maximum), also printed to the console
@@ -24,6 +27,11 @@ Output (folder ``.../gpod_error_curves`` of the sweep):
   configuration, simulations found, package configs), written before the
   analysis starts
 * ``error_curves_script.py``                 copy of this script as it was run
+
+``gpod``: every simulation projected onto the global basis (fitted to all
+simulations). ``loo``: projected onto the basis fitted without it. ``local``:
+reconstructed with the modes of its own single-simulation POD (the best
+possible rank-r basis of that simulation, a lower bound for the other two).
 
 "Modes needed" follows the package convention (``modes_within_tolerance``):
 the smallest ``r`` with ``error(r) <= threshold``.
@@ -129,6 +137,7 @@ WEIGHTING = "time_average"   # "time_average", "snapshots" or "unit_energy"
 N_MODES_MAX: int | None = None
 
 RUN_LOO = True               # Also run the leave-one-out analysis
+RUN_LOCAL = True             # Also the local (single-simulation) PODs
 
 # -----------------------------------------------------------------------------
 # Error metrics and thresholds
@@ -151,6 +160,12 @@ Y_TOP_MAX_PERCENT = 200.0   # upper limit of the error axis (errors above are
 #                             cut off, e.g. the huge energy errors of r = 0)
 FIG_SIZE = (7.5, 4.8)
 DPI = 150
+# Limit of the x-axis (number of modes):
+# "individual": every plot extends to the number of modes its own slowest
+#               simulation needs for the strictest threshold
+# "shared":     the plots of one metric (gpod, loo and local) all use the
+#               largest of these limits, so they can be compared directly
+X_AXIS = "shared"
 
 
 # =============================================================================
@@ -206,7 +221,7 @@ def build_config(sweep: Sweep | None = None) -> GlobalPODConfig:
     base = base_config(sweep)
     return GlobalPODConfig(
         base=base, parameter=sweep.key, values=sweep_values(sweep, base),
-        centering=CENTERING, weighting=WEIGHTING, compute_local=False,
+        centering=CENTERING, weighting=WEIGHTING, compute_local=RUN_LOCAL,
         n_modes_keep=N_MODES_MAX, energy_comparison_metrics=ENERGY_METRICS)
 
 
@@ -236,6 +251,29 @@ def _energy_curves(result, name: str) -> np.ndarray:
         curves.append(case.energy.curves[name])
     n = min(len(c) for c in curves)
     return np.array([c[:n] for c in curves])
+
+
+class LocalErrors:
+    """The local PODs of a global result, seen like a gpod / loo result.
+
+    Every simulation is reconstructed with the modes of its own
+    single-simulation POD (``case.local``, needs ``compute_local``); what the
+    metrics read (``values``, ``cases`` with ``.force`` / ``.energy``,
+    ``error_spaces``, ``force_error``) is provided here.
+    """
+
+    def __init__(self, result):
+        self.values = result.values
+        self.cases = tuple(c.local for c in result.cases)
+
+    @property
+    def error_spaces(self) -> tuple[str, ...]:
+        return self.cases[0].force.spaces
+
+    def force_error(self, space: str, metric: str) -> np.ndarray:
+        curves = [c.force.curve(space, metric) for c in self.cases]
+        n = min(len(c) for c in curves)   # modes: min(n_points, n_snapshots)
+        return np.array([c[:n] for c in curves])
 
 
 _ENERGY_TITLES = {
@@ -319,10 +357,27 @@ def modes_table(heading: str, values, curves: np.ndarray,
 # =============================================================================
 # Plot
 # =============================================================================
+def x_axis_limit(curves: np.ndarray, thresholds, name: str = "") -> int:
+    """Number of modes the x-axis has to extend to: as far as the slowest
+    simulation needs for the strictest threshold, plus a small margin (the
+    whole range if some simulation never gets there)."""
+    n_avail = curves.shape[1] - 1
+    needed = modes_needed(curves, min(thresholds))
+    if (needed < 0).any():
+        logging.warning("%s: not every simulation reaches %g %% within %d "
+                        "modes.", name, 100 * min(thresholds), n_avail)
+        return n_avail
+    x_max = int(needed.max())
+    return min(n_avail, x_max + max(2, round(0.08 * x_max)))
+
+
 def plot_error_curves(curves: np.ndarray, values, thresholds,
                       metric: ErrorMetric, analysis_title: str,
-                      parameter_label: str):
+                      parameter_label: str, x_max: int | None = None):
     """Error versus modes: one line per simulation, min-max band, thresholds.
+
+    ``x_max``: upper limit of the x-axis (default: :func:`x_axis_limit`).
+    Curves with fewer modes than ``x_max`` just end earlier.
     """
     import matplotlib.pyplot as plt
     from matplotlib import cm, colors
@@ -333,20 +388,13 @@ def plot_error_curves(curves: np.ndarray, values, thresholds,
     n_avail = curves.shape[1] - 1
     thresholds = sorted(thresholds)
 
-    # x-axis: as far as the slowest simulation needs for the strictest
-    # threshold (the whole range if some simulation never gets there)
-    needed = modes_needed(curves, thresholds[0])
-    if (needed < 0).any():
-        logging.warning("%s / %s: not every simulation reaches %g %% within "
-                        "%d modes.", analysis_title, metric.title,
-                        100 * thresholds[0], n_avail)
-        x_max = n_avail
-    else:
-        x_max = int(needed.max())
-        x_max = min(n_avail, x_max + max(2, round(0.08 * x_max)))
-    r = np.arange(x_max + 1)
+    if x_max is None:
+        x_max = x_axis_limit(curves, thresholds,
+                             f"{analysis_title} / {metric.title}")
+    n_show = min(x_max, n_avail)          # last mode that has data
+    r = np.arange(n_show + 1)
 
-    pct = 100.0 * np.where(np.isfinite(curves), curves, np.nan)[:, :x_max + 1]
+    pct = 100.0 * np.where(np.isfinite(curves), curves, np.nan)[:, :n_show + 1]
     floor = 1e-9
     pct = np.where(pct > 0, pct, np.where(np.isnan(pct), np.nan, floor))
 
@@ -401,8 +449,8 @@ SETTINGS = (
     "SWEEP", "SWEEP_MODE", "SWEEP_VALUES", "BASE_PARAMS", "DATA_DIR",
     "DATA_DIRS", "POD_FIELD", "NORMALIZER", "FRAME", "R_ROOT", "F_FORCING",
     "DT", "N_SKIP_PERIODS", "N_SKIP", "BLADE_FILE", "FILE_PATTERN",
-    "CENTERING", "WEIGHTING", "N_MODES_MAX", "RUN_LOO", "ERROR_THRESHOLDS",
-    "FORCE_METRIC", "ENERGY_METRICS", "LOG_Y", "Y_TOP_MAX_PERCENT",
+    "CENTERING", "WEIGHTING", "N_MODES_MAX", "RUN_LOO", "RUN_LOCAL",
+    "ERROR_THRESHOLDS", "FORCE_METRIC", "ENERGY_METRICS", "LOG_Y", "Y_TOP_MAX_PERCENT", "X_AXIS",
     "FIG_SIZE", "DPI")
 SETTINGS_FILENAME = "error_curves_config.json"
 
@@ -520,6 +568,13 @@ def run(config: GlobalPODConfig, output_dir: Path, *, loader=None,
         loo = leave_one_out_snapshots(cases, config, with_energy=True)
         analyses.append(("loo", "Leave-one-out", loo))
     del cases
+    if RUN_LOCAL:
+        if result.has_local:
+            analyses.append(("local", "Local POD (own basis of each "
+                             "simulation)", LocalErrors(result)))
+        else:
+            logging.warning("RUN_LOCAL is set but the result has no local "
+                            "PODs (config.compute_local is off): skipped.")
 
     base = config.base
     text = ["Global POD reconstruction error vs. number of modes",
@@ -537,11 +592,19 @@ def run(config: GlobalPODConfig, output_dir: Path, *, loader=None,
     if missing:
         text += [f"Missing values (no file): {list(missing)}", ""]
 
+    if X_AXIS not in ("individual", "shared"):
+        raise ValueError(f"X_AXIS must be 'individual' or 'shared', got "
+                         f"{X_AXIS!r}.")
     for metric in build_metrics(result):
-        for key, title, res in analyses:
-            curves = metric.curves(res)
+        all_curves = [metric.curves(res) for _, _, res in analyses]
+        limits = [x_axis_limit(c, thresholds, f"{title} / {metric.title}")
+                  for c, (_, title, _) in zip(all_curves, analyses)]
+        if X_AXIS == "shared":
+            limits = [max(limits)] * len(limits)
+        for (key, title, res), curves, x_max in zip(analyses, all_curves,
+                                                    limits):
             fig = plot_error_curves(curves, res.values, thresholds, metric,
-                                    title, label)
+                                    title, label, x_max)
             fig_name = f"error_curves_{key}_{metric.key}"
             fig.savefig(output_dir / (fig_name + ".png"), dpi=DPI)
             fig.savefig(output_dir / (fig_name + ".svg"))
