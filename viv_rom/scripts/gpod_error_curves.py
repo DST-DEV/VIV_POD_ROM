@@ -9,6 +9,40 @@ the reconstruction error versus the number of modes:
 * spanwise energy injection, aggregated by the rms over the span
 * integrated (span-total) energy injection
 
+and, with ``INJECTION_DIAGNOSTICS`` (they explain the energy-injection errors,
+see the derivation of the injection error):
+
+* unresolved motion shape ``|phi_perp(r)| / |phi|``: the part of the work
+  weights (motion shape x quadrature / normalisation, ``case.work_weights()``)
+  that the first r modes cannot represent, in the normalised space the POD
+  modes are orthonormal in. The energy error is
+  ``dE = int qdot(t) <f'(t), phi_perp> dt``, so a small ``|phi_perp|`` bounds
+  it whatever the force-field error is. One curve per simulation (the
+  normalisation differs per case); depends on the basis only, not on the
+  dynamics of the simulation.
+* off-phase part of the energy-injection error (one figure per entry of
+  ``ENERGY_METRICS``): the part of ``dE`` that does *not* come from the
+  fundamental (omega) of the residual in phase with the velocity
+  ``cos(omega t)``, i.e. from its non-harmonic content, its quadrature
+  component, the mean and the end effects of the finite window. Over whole
+  periods this part vanishes in theory (it is only a leakage of the trapezoid
+  rule), so it shows whether the error really is the in-phase content at
+  omega. Same normalisation as the corresponding energy error.
+* the three factors of the integrated (span-total) energy error: with
+  ``Rbar_r = (I - P_r) int qdot(t) D'(t) dt`` (spatial pattern of the in-phase
+  fundamental of the residual) the error is the dot product
+  ``dE(r) = <w, R_r> = <w_perp(r), R_r>`` and hence
+  ``|dE(r)| = |w_perp(r)| * |R_r| * |cos(theta_r)|``. Besides
+  ``|phi_perp|/|phi|`` (above) the figures show
+  ``|G_>r| / |G_>0| = |R_r| / |R_0|`` (how much in-phase content at
+  omega the reconstruction still misses, relative to the whole fluctuation;
+  ``G_k = int qdot a_k dt`` are the velocity-weighted coefficients of the
+  modes) and ``|cos(theta_r)|`` (alignment of the unresolved motion shape
+  and the missing in-phase pattern; no thresholds). The product of the three
+  and ``|w| |R_0|`` is the span-total energy error in J. The factorisation
+  needs a velocity of the form ``psi_i qdot(t)`` (blade-fixed frames); the
+  run warns if the velocity is not of that form.
+
 Every figure has one line per simulation, a shaded band between the smallest
 and largest error over the simulations and horizontal dashed lines at the
 error thresholds. The x-axis extends to the number of modes at which the
@@ -26,7 +60,6 @@ Output (folder ``.../gpod_error_curves`` of the sweep):
 * ``error_curves_config.json``               all settings of the run (user
   configuration, simulations found, package configs), written before the
   analysis starts
-* ``error_curves_script.py``                 copy of this script as it was run
 
 ``gpod``: every simulation projected onto the global basis (fitted to all
 simulations). ``loo``: projected onto the basis fitted without it. ``local``:
@@ -48,7 +81,7 @@ import argparse
 import dataclasses
 import json
 import logging
-import shutil
+import warnings
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
@@ -56,12 +89,18 @@ from pathlib import Path
 from typing import Callable
 
 import numpy as np
+import matplotlib.pyplot as plt
 
-from viv_rom.gpod import GlobalPODConfig
+from viv_rom.loading import load_case
 from viv_rom.gpod.discovery import discover_values
-from viv_rom.parameters import sweep_parameter
+from viv_rom.gpod.snapshots import load_snapshots
 from viv_rom.pod.config import PODConfig
+from viv_rom.gpod import GlobalPODConfig
+from viv_rom.parameters import sweep_parameter
+from viv_rom.gpod.analysis import (analyse_snapshots,
+                                    leave_one_out_snapshots)
 from viv_rom.pod.core import modes_within_tolerance
+from viv_rom.pod.energy_injection import resolve_metrics, trapezoid_weights
 
 
 class Sweep(Enum):
@@ -80,6 +119,16 @@ class SweepMode(Enum):
     """Mode for which sweep values to use"""
     ALL = "Use all simulations which match the fixed parameters"
     VALUES = "Use specific values provided via SWEEP_VALUES"
+
+
+class XAxisMode(Enum):
+    """Limit of the x-axis (number of modes)
+    individual: every plot extends to the number of modes its own slowest
+                simulation needs for the strictest threshold
+    shared:     the plots of one metric (gpod, loo and local) all use the
+                largest of these limits, so they can be compared directly"""
+    INDIVIDUAL = "Based on each plots own slowest simulation"
+    SHARED = "Based on the slowest simulation across gpod, loo and local"
 
 
 # =============================================================================
@@ -112,7 +161,7 @@ DATA_DIRS: dict[Sweep, Path] = {
 }
 
 POD_FIELD = "combined"
-NORMALIZER = ("dynamic_pressure",)
+NORMALIZER = ("dynamic_pressure", "work")
 FRAME = "blade"
 
 R_ROOT = 2.8       # [m] Blade root radius
@@ -151,6 +200,10 @@ FORCE_METRIC = "energy"
 # Aggregation of the energy-injection error: "rms" (rms over the span of the
 # station errors) and/or "total" (error of the span-integrated energy)
 ENERGY_METRICS = ("rms", "total")
+# Also plot |phi_perp(r)|/|phi| and the off-phase part of the energy-injection
+# errors (see the module docstring). They are computed from the snapshots of
+# every simulation, which costs one extra pass per analysis.
+INJECTION_DIAGNOSTICS = True
 
 # -----------------------------------------------------------------------------
 # Plot
@@ -160,13 +213,19 @@ Y_TOP_MAX_PERCENT = 200.0   # upper limit of the error axis (errors above are
 #                             cut off, e.g. the huge energy errors of r = 0)
 FIG_SIZE = (7.5, 4.8)
 DPI = 150
-# Limit of the x-axis (number of modes):
-# "individual": every plot extends to the number of modes its own slowest
-#               simulation needs for the strictest threshold
-# "shared":     the plots of one metric (gpod, loo and local) all use the
-#               largest of these limits, so they can be compared directly
-X_AXIS = "shared"
 
+X_AXIS = XAxisMode.INDIVIDUAL
+Y_MIN_DICT = {"force_normalized": {"local": None, "gpod": None, "loo": None},
+              "force_physical": {"local": None, "gpod": None, "loo": None},
+              "energy_rms": {"local": None, "gpod": None, "loo": None},
+              "energy_total": {"local": None, "gpod": None, "loo": None},
+              "energy_offphase_rms": {"local": None, "gpod": 1e-4,
+                                      "loo": 1e-4},
+              "energy_offphase_total": {"local": None, "gpod": None,
+                                        "loo": None},
+              "phi_perp": {"local": 2e1, "gpod": 2e1, "loo": 2e1},
+              "inphase_residual": {"local": None, "gpod": None, "loo": None},
+              "alignment": {"local": None, "gpod": None, "loo": None}}
 
 # =============================================================================
 # Case configs
@@ -232,13 +291,68 @@ def build_config(sweep: Sweep | None = None) -> GlobalPODConfig:
 class ErrorMetric:
     """One error metric: how to get its curves from a gpod / loo result.
 
-    ``curves(result)`` returns the error (fraction, not %) of every
-    simulation after ``r = 0..n`` modes, shape ``(n_cases, n + 1)``.
+    Attributes
+    ----------
+    key : str
+        Used in file names.
+    title : str
+        Figure title (may contain mathtext).
+    ylabel : str
+        Label of the error axis.
+    curves : callable
+        ``curves(result)`` returns the error (fraction, not %) of every
+        simulation after ``r = 0..n`` modes, shape ``(n_cases, n + 1)``.
+    table_title : str
+        Heading of the modes-needed table (default: ``title``; no mathtext).
+    table : bool
+        Whether the metric has a modes-needed table and an x-axis limit of
+        its own (otherwise it follows the limit of the other metrics).
+    auto_ylim : bool
+        Take the limits of the error axis from the data instead of the
+        thresholds, for errors far below them.
+    thresholds : bool
+        Whether the error thresholds are drawn (False for quantities that are
+        no errors, e.g. a cosine).
     """
     key: str                     # used in file names
-    title: str                   # figure title / table heading
+    title: str                   # figure title (may contain mathtext)
     ylabel: str
     curves: Callable[[object], np.ndarray]
+    table_title: str = ""        # table heading (default: title)
+    table: bool = True           # modes-needed table, own x-axis limit
+    auto_ylim: bool = False      # y-axis from the data, not the thresholds
+    thresholds: bool = True      # draw the error thresholds
+
+    @property
+    def heading(self) -> str:
+        return self.table_title or self.title
+
+
+class Curves:
+    """An analysis result together with curves computed from the snapshots.
+
+    Everything that is not defined here is read from the wrapped result, so
+    the metrics can treat it like the result itself.
+
+    Parameters
+    ----------
+    result : GlobalPODResult or LeaveOneOutResult or LocalErrors
+        The analysis result.
+    extra : dict of {str: ndarray, shape (n_cases, n_modes + 1)}, optional
+        Curves that need the snapshots of the simulations (see
+        :func:`injection_curves`); read by the metrics as ``res.extra``.
+    """
+
+    def __init__(self, result, extra: dict[str, np.ndarray] | None = None):
+        self._result = result
+        self.extra = extra or {}
+
+    def __getattr__(self, name):
+        # Only called for attributes not found on the wrapper itself; the
+        # guard avoids endless recursion while the wrapper is being built
+        if name == "_result":
+            raise AttributeError(name)
+        return getattr(self._result, name)
 
 
 def _energy_curves(result, name: str) -> np.ndarray:
@@ -304,7 +418,540 @@ def build_metrics(result) -> list[ErrorMetric]:
             key=f"energy_{name}", title=f"{title} ({how})",
             ylabel=f"{title} error [%]",
             curves=lambda res, n=name: _energy_curves(res, n)))
+
+    # Diagnostics that need the snapshots (only present if the run computed
+    # them, see INJECTION_DIAGNOSTICS)
+    extra = getattr(result, "extra", {})
+    # How much of the motion shape the first r modes cannot represent
+    if "phi_perp" in extra:
+        metrics.append(ErrorMetric(
+            key="phi_perp",
+            title=r"Unresolved motion shape $\|\varphi_\perp(r)\|"
+                  r"/\|\varphi\|$",
+            ylabel=r"$\|\varphi_\perp\|/\|\varphi\|$ [%]",
+            curves=lambda res: res.extra["phi_perp"],
+            table_title="Unresolved motion shape |phi_perp(r)|/|phi|",
+            thresholds=False))
+    # The other two factors of the integrated energy error (|dE| = |phi_perp|
+    # * |Rbar_r| * |cos theta_r|)
+    if "inphase_residual" in extra:
+        metrics.append(ErrorMetric(
+            key="inphase_residual",
+            title=r"In-phase content of the residual "
+                  r"$\|G_{>r}\|/\|G_{>0}\|$",
+            ylabel=r"$\|G_{>r}\|/\|G_{>0}\|$ [%]",
+            curves=lambda res: res.extra["inphase_residual"],
+            table_title="In-phase content of the residual |G_>r|/|G_>0|",
+            thresholds=False))
+    if "alignment" in extra:
+        metrics.append(ErrorMetric(
+            key="alignment",
+            title=r"Alignment of the unresolved motion shape and the "
+                  r"in-phase residual $|\cos\,\theta_r|$",
+            ylabel=r"$|\cos\,\theta_r|$ [%]",
+            curves=lambda res: res.extra["alignment"],
+            table=False, auto_ylim=True, thresholds=False))
+    # Error of every energy metric that stems from non-harmonic or
+    # out-of-phase content (one per aggregation, like the energy metrics)
+    for name in ENERGY_METRICS:
+        if f"offphase_{name}" not in extra:
+            continue
+        title, how = _ENERGY_TITLES.get(
+            name, ("Energy injection", f"{name} error"))
+        metrics.append(ErrorMetric(
+            key=f"energy_offphase_{name}",
+            title=f"{title} ({how}):\nnon-harmonic / out-of-phase part",
+            ylabel=f"{title} error, off-phase part [%]",
+            curves=lambda res, n=name: res.extra[f"offphase_{n}"],
+            table=False, auto_ylim=True))
     return metrics
+
+
+# =============================================================================
+# Why the energy injection is (not) reconstructed: motion shape and phase
+# =============================================================================
+# Notation (everything in the normalised space, in which the POD modes are
+# orthonormal; ``s_i`` is the normalisation factor of point ``i``):
+#
+#   V_it = tau_t * v_it / s_i      velocity x time-quadrature weight / scaling
+#   D'                             fluctuation that was decomposed
+#   P_r                            projector onto the leading r modes
+#
+# The energy of a normalised field X at station j is sum_t V_it X_it (summed
+# over the components of the station); integrating it over the span with the
+# trapezoid weights gives exactly what ``energy_injection_analysis`` computes.
+# The mean and the normalisation cancel in the error of a rank-r
+# reconstruction, which is the energy of the residual (I - P_r) D':
+#
+#   dE_j(r) = sum_t V_it [(I - P_r) D']_it
+#
+# If the velocity is separable, v_i(t) = psi_i * qdot(t), the span total is
+#
+#   dE(r) = int qdot(t) <(I - P_r) D'(t), w> dt
+#         = int qdot(t) <D'(t), w_perp(r)> dt,
+#
+# with the work weights w = quad * psi / s (``case.work_weights()``) and
+# w_perp(r) = (I - P_r) w the part of w that the first r modes cannot
+# represent.
+def unresolved_fraction(modes: np.ndarray, work_weights: np.ndarray
+                        ) -> np.ndarray:
+    """Share of the work weights that the leading modes cannot represent.
+
+    Computes ``||w_perp(r)|| / ||w||`` for ``r = 0, ..., n_modes``, where
+    ``w_perp(r) = (I - P_r) w`` is the part of the work weights ``w`` (the
+    motion shape in the normalised space) that is orthogonal to the leading
+    ``r`` modes.
+
+    Parameters
+    ----------
+    modes : ndarray, shape (n_points, n_modes)
+        Orthonormal spatial modes in the normalised space, in the order they
+        are kept.
+    work_weights : ndarray, shape (n_points,)
+        Work weights ``w`` of the simulation (``case.work_weights()``).
+
+    Returns
+    -------
+    ndarray, shape (n_modes + 1,)
+        ``||w_perp(r)|| / ||w||`` for ``r = 0..n_modes``: 1 without any mode
+        (``r = 0``), 0 if the modes span ``w`` completely. NaN if ``w`` is
+        zero.
+    """
+    work_weights = np.asarray(work_weights, dtype=float)
+    norm = float(np.linalg.norm(work_weights))
+    if norm <= 0:
+        return np.full(modes.shape[1] + 1, np.nan)
+    return unresolved_norms(modes, work_weights) / norm
+
+
+def fold_stations(per_point_values: np.ndarray, field_info) -> np.ndarray:
+    """Combine the components of every station of a per-point quantity.
+
+    Parameters
+    ----------
+    per_point_values : ndarray, shape (..., n_points)
+        A quantity per point of the snapshot matrix (last axis).
+    field_info : FieldInfo
+        Layout of the snapshot matrix.
+
+    Returns
+    -------
+    ndarray, shape (..., n_sections)
+        For a combined field the two components of each station are added
+        (energies of the same station add up); a single-component field is
+        returned unchanged.
+    """
+    if field_info.kind == "combined":
+        n_sections = field_info.n
+        return (per_point_values[..., :n_sections]
+                + per_point_values[..., n_sections:])
+    return per_point_values
+
+
+@dataclass(frozen=True, eq=False)
+class InjectionSetup:
+    """Quantities of one simulation that its energy-injection errors need.
+
+    All fields live in the normalised space of the POD.
+
+    Attributes
+    ----------
+    weighted_velocity : ndarray, shape (n_points, n_t)
+        ``V_it``: prescribed velocity of point ``i`` at time step ``t``,
+        multiplied by the time-quadrature weight and divided by the scaling
+        factor of the point. ``sum_t V_it X_it`` is the energy of a
+        normalised field ``X`` at that point.
+    velocity_time_function : ndarray, shape (n_t,)
+        Time function of the velocity, ``cos(omega t)``, with the absolute
+        time of the force file (the phase the CFD motion was prescribed
+        with).
+    station_energy : ndarray, shape (n_sections,)
+        Energy injection ``E_j`` of the raw field at every station [J/m].
+    work_weights : ndarray, shape (n_points,)
+        Work weights ``w`` (``case.work_weights()``).
+    field_info : FieldInfo
+        Layout of the snapshot matrix.
+    y : ndarray, shape (n_sections,)
+        Spanwise station positions [m].
+    """
+    weighted_velocity: np.ndarray
+    velocity_time_function: np.ndarray
+    station_energy: np.ndarray
+    work_weights: np.ndarray
+    field_info: object
+    y: np.ndarray
+
+
+def injection_setup(case) -> InjectionSetup:
+    """Collect what the energy errors of one simulation need.
+
+    Parameters
+    ----------
+    case : CaseSnapshots
+        The prepared simulation (raw field, scaling, frame, motion).
+
+    Returns
+    -------
+    InjectionSetup
+    """
+    field_info = case.field_info
+
+    # Velocity in the components of the field, laid out like the snapshot
+    # matrix (both components stacked for a combined field)
+    velocity_first, velocity_second = case.section_velocity()
+    velocity = field_info.layout(velocity_first, velocity_second)
+
+    # Fold the time quadrature (trapezoid) and the undoing of the
+    # normalisation into the velocity: sum_t V * normalised_field is then the
+    # energy of the physical field
+    time_weights = trapezoid_weights(case.t)
+    weighted_velocity = velocity * time_weights[None, :] \
+        / case.scaling.factors[:, None]
+
+    # Energy of the raw field per station (components of a station added)
+    energy_per_point = np.einsum("it,it->i", weighted_velocity, case.scaled)
+    station_energy = fold_stations(energy_per_point, field_info)
+
+    # The velocity of the forced motion is proportional to cos(omega t) in
+    # the absolute time of the force file
+    angular_frequency = 2 * np.pi * case.config.f_forcing
+    velocity_time_function = np.cos(angular_frequency * case.t)
+
+    return InjectionSetup(
+        weighted_velocity=weighted_velocity,
+        velocity_time_function=velocity_time_function,
+        station_energy=station_energy, work_weights=case.work_weights(),
+        field_info=field_info, y=case.y)
+
+
+def injection_station_errors(setup: InjectionSetup, modes: np.ndarray,
+                             fluctuation: np.ndarray
+                             ) -> tuple[np.ndarray, np.ndarray]:
+    """Station energy error of a reconstruction and its in-phase part.
+
+    The reconstruction with ``r`` modes leaves the residual
+    ``(I - P_r) D'``; its energy is the error of the energy injection (the
+    mean is reproduced exactly and cancels). The in-phase part is the error
+    of the *fundamental in phase with the velocity* of the fluctuation,
+    ``alpha_i cos(omega t)``, where ``alpha_i`` is the least-squares
+    amplitude of ``D'_i`` at ``cos(omega t)`` (the discrete Fourier
+    coefficient for whole periods). What is left, ``error - in-phase part``,
+    is the error due to everything else: harmonics, broadband content, the
+    quadrature component (``sin(omega t)``), the mean and the end effects of
+    the trapezoid rule.
+
+    Parameters
+    ----------
+    setup : InjectionSetup
+        See :func:`injection_setup`.
+    modes : ndarray, shape (n_points, n_modes)
+        Orthonormal spatial modes in the normalised space, in the order they
+        are kept.
+    fluctuation : ndarray, shape (n_points, n_t)
+        The (normalised, centred) field that is projected onto ``modes``.
+
+    Returns
+    -------
+    energy_error : ndarray, shape (n_modes + 1, n_sections)
+        ``E_j - E_rec_j(r)`` [J/m] after ``r = 0..n_modes`` modes (``r = 0``:
+        only the mean, i.e. the energy of the whole fluctuation).
+    energy_error_inphase : ndarray, shape (n_modes + 1, n_sections)
+        The part of ``energy_error`` due to the in-phase fundamental.
+    """
+    weighted_velocity = setup.weighted_velocity
+    velocity_time_function = setup.velocity_time_function
+    n_points = weighted_velocity.shape[0]
+    zero_modes_row = np.zeros((1, n_points))   # r = 0: nothing reconstructed
+
+    # --- Error of the whole fluctuation ------------------------------------
+    # Temporal coefficient of every mode
+    temporal_coefficients = modes.T @ fluctuation          # (n_modes, n_t)
+    # sum_t V_it a_kt: energy of the coefficient of mode k at point i
+    coefficient_energy = weighted_velocity @ temporal_coefficients.T
+    # Energy per point of the whole fluctuation
+    fluctuation_energy = np.einsum("it,it->i", weighted_velocity, fluctuation)
+    # Energy of mode k at point i is mode_ik * coefficient_energy_ik; summed
+    # over the first r modes it is the energy of the reconstruction. The
+    # error is what the reconstruction misses of the fluctuation's energy.
+    captured_energy = np.cumsum(modes * coefficient_energy, axis=1).T
+    energy_error = fluctuation_energy[None, :] \
+        - np.vstack([zero_modes_row, captured_energy])
+
+    # --- Error of the fundamental in phase with the velocity ---------------
+    # Amplitude of every point at cos(omega t) (least squares over the record)
+    inphase_amplitude = fluctuation @ velocity_time_function \
+        / (velocity_time_function @ velocity_time_function)
+    # sum_t V_it cos(omega t): energy per unit amplitude at cos(omega t)
+    energy_per_unit_amplitude = weighted_velocity @ velocity_time_function
+    # Part of the in-phase amplitude the first r modes reconstruct
+    reconstructed_amplitude = np.cumsum(
+        modes * (modes.T @ inphase_amplitude), axis=1).T
+    # The unreconstructed amplitude times its energy per unit amplitude is
+    # the error of the in-phase fundamental
+    energy_error_inphase = energy_per_unit_amplitude[None, :] * (
+        inphase_amplitude[None, :]
+        - np.vstack([zero_modes_row, reconstructed_amplitude]))
+
+    field_info = setup.field_info
+    return (fold_stations(energy_error, field_info),
+            fold_stations(energy_error_inphase, field_info))
+
+
+def unresolved_norms(modes: np.ndarray, vector: np.ndarray) -> np.ndarray:
+    """Norm of the part of ``vector`` the leading modes cannot represent.
+
+    Same computation as :func:`unresolved_fraction`, but returns the absolute
+    norm ``||(I - P_r) v||`` for ``r = 0, ..., n_modes``.
+
+    Parameters
+    ----------
+    modes : ndarray, shape (n_points, n_modes)
+        Orthonormal spatial modes in the normalised space.
+    vector : ndarray, shape (n_points,)
+
+    Returns
+    -------
+    ndarray, shape (n_modes + 1,)
+    """
+    vector = np.asarray(vector, dtype=float)
+    squared_norm = float(vector @ vector)
+    projections = modes.T @ vector
+    squared_projections = projections * projections
+    # Reversed cumulative sum: no round-off from "total - captured"
+    energy_of_remaining_modes = np.cumsum(squared_projections[::-1])[::-1]
+    energy_outside_basis = squared_norm - float(squared_projections.sum())
+    if energy_outside_basis <= 1e-12 * squared_norm:
+        energy_outside_basis = 0.0
+    return np.sqrt(np.append(energy_of_remaining_modes, 0.0)
+                   + energy_outside_basis)
+
+
+def injection_error_factors(setup: InjectionSetup, modes: np.ndarray,
+                            fluctuation: np.ndarray) -> dict:
+    """The three factors of the span-total energy-injection error.
+
+    With the work weights ``w`` and the time function ``g_t = tau_t qdot_t``
+    of the velocity (``tau``: time-quadrature weights; the velocity is
+    ``psi_i qdot(t)``, so the span-weighted velocity is ``w g^T``), the
+    energy error after ``r`` modes is
+
+        dE(r) = sum_t g_t <w, (I - P_r) D'_t> = <w, Rbar_r>
+              = <w_perp(r), Rbar_r>,
+
+    where ``Rbar_r = (I - P_r) Rbar_0`` with ``Rbar_0 = sum_t g_t D'_t`` is
+    the spatial pattern of the in-phase fundamental of the residual (the
+    time integral of the residual weighted with the velocity), and
+    ``w_perp(r) = (I - P_r) w``; the second equality holds because ``Rbar_r``
+    is orthogonal to the first ``r`` modes. The Cauchy-Schwarz form is
+
+        |dE(r)| = ||w_perp(r)|| * ||Rbar_r|| * |cos(theta_r)|.
+
+    In the basis of the modes ``Rbar_r`` has the components
+    ``G_k = sum_t g_t a_k(t)`` (``k > r``; plus a part outside the basis for
+    a simulation that is not in its span), so ``||Rbar_r|| = ||G_>r||``.
+
+    Parameters
+    ----------
+    setup : InjectionSetup
+        See :func:`injection_setup`.
+    modes : ndarray, shape (n_points, n_modes)
+        Orthonormal spatial modes in the normalised space, in the order they
+        are kept.
+    fluctuation : ndarray, shape (n_points, n_t)
+        The (normalised, centred) field that is projected onto ``modes``.
+
+    Returns
+    -------
+    dict
+        ``"phi_perp"``: ``||w_perp(r)|| / ||w||``; ``"inphase_residual"``:
+        ``||Rbar_r|| / ||Rbar_0||``; ``"alignment"``: ``|cos(theta_r)|``
+        (NaN where one of the vectors vanishes); ``"energy_error"``: the
+        signed ``dE(r)`` [J]; all shape ``(n_modes + 1,)``. ``"separability"``
+        (float): relative distance of the span-weighted velocity from the
+        product ``w g^T``; the factors are only exact if it is ~0.
+    """
+    work_weights = setup.work_weights
+
+    # Span-weighted velocity, one entry per point and time step: the energy
+    # of a normalised field X over the whole span is the sum of this times X
+    span_quadrature = trapezoid_weights(setup.y)
+    span_weighted_velocity = setup.field_info.layout(
+        span_quadrature, span_quadrature)[:, None] * setup.weighted_velocity
+
+    # Time function g of the best product work_weights * g^T; exact (and the
+    # factorisation valid) if the velocity is psi_i * qdot(t)
+    # E.g. if a frame is used in which the
+    squared_weights = float(work_weights @ work_weights)
+    time_function = span_weighted_velocity.T @ work_weights / squared_weights
+    mismatch = span_weighted_velocity \
+        - np.outer(work_weights, time_function)
+    separability = float(np.linalg.norm(mismatch)
+                         / np.linalg.norm(span_weighted_velocity))
+
+    # In-phase pattern of the whole fluctuation, R_0 = ∫ q_dot f' dt
+    inphase_pattern = fluctuation @ time_function
+
+    # Components of w and R_0 along every mode; <w, P_r R_0> is the sum
+    # of their products over the first r modes
+    # ΔE = <w, R> = <w, (I − P_r) R_0>
+    #    = <w, R_0> − sum_(k<=r) <ψ_k, w> * <ψ_k, R_0>
+    weight_components = modes.T @ work_weights  # <ψ_k, w>
+    pattern_components = modes.T @ inphase_pattern  # <ψ_k, R_0>
+    energy_error = float(work_weights @ inphase_pattern) - np.append(
+        0.0, np.cumsum(weight_components * pattern_components))
+
+    unresolved_weights = unresolved_norms(modes, work_weights) # ||w_perp(r)||
+    unresolved_pattern = unresolved_norms(modes, inphase_pattern)  # ||R(r)||
+    with np.errstate(divide="ignore", invalid="ignore"):
+        cosine = energy_error / (unresolved_weights * unresolved_pattern)
+    # Round-off can push |cos| marginally above 1; NaN where undefined
+    alignment = np.minimum(np.abs(cosine), 1.0)
+
+    return {"phi_perp": unresolved_weights / np.sqrt(squared_weights),
+            "inphase_residual": unresolved_pattern / unresolved_pattern[0],
+            "alignment": alignment, "energy_error": energy_error,
+            "separability": separability}
+
+
+def injection_curves_of(case, modes: np.ndarray, fluctuation: np.ndarray,
+                        error_metrics: dict, package_energy=None) -> dict:
+    """Factors of the energy error and off-phase errors of one simulation.
+
+    Parameters
+    ----------
+    case : CaseSnapshots
+        The simulation.
+    modes : ndarray, shape (n_points, n_modes)
+        Orthonormal spatial modes in the normalised space (the basis the
+        simulation is reconstructed with).
+    fluctuation : ndarray, shape (n_points, n_t)
+        The (normalised, centred) field that is projected onto ``modes``.
+    error_metrics : dict of {str: callable}
+        Energy-error metrics (see
+        :func:`viv_rom.pod.energy_injection.resolve_metrics`): each maps
+        ``(reconstructed, original, y)`` to one error per truncation.
+    package_energy : EnergyInjection, optional
+        The package's energy-injection analysis of the same reconstruction.
+        If given, the total error computed here is compared with its curves
+        and a warning is logged when they differ.
+
+    Returns
+    -------
+    dict of {str: ndarray, shape (n_modes + 1,)}
+        ``"phi_perp"``, ``"inphase_residual"`` and ``"alignment"``: the
+        three factors of the span-total energy error, see
+        :func:`injection_error_factors`. ``"offphase_<name>"`` for every
+        metric ``name``: the error the metric gives when only the off-phase
+        part of the energy error is counted.
+    """
+    setup = injection_setup(case)
+    energy_error, energy_error_inphase = injection_station_errors(
+        setup, modes, fluctuation)
+    raw_station_energy = setup.station_energy
+    # Error due to everything but the in-phase fundamental
+    energy_error_offphase = energy_error - energy_error_inphase
+
+    factors = injection_error_factors(setup, modes, fluctuation)
+    curves = {name: factors[name]
+              for name in ("phi_perp", "inphase_residual", "alignment")}
+
+    # Self-check: the signed error of the factorisation must be the span
+    # integral of the station errors above
+    span_error = np.trapezoid(energy_error, setup.y, axis=1)
+    scale = np.max(np.abs(span_error))
+    if scale > 0 and not np.allclose(factors["energy_error"], span_error,
+                                     rtol=0, atol=1e-6 * scale):
+        logging.warning(
+            "  case %s: the energy error is not the product of the "
+            "factors (velocity not of the form psi_i qdot(t): distance "
+            "%.3g); the three factors are only approximate for it.",
+            case.value, factors["separability"])
+    for name, metric in error_metrics.items():
+        # The metrics compare a reconstructed with the original energy, so
+        # hand them an energy that is off by exactly the error to be judged
+        curves[f"offphase_{name}"] = metric(
+            raw_station_energy - energy_error_offphase, raw_station_energy,
+            setup.y)
+
+        # Self-check: the total error from this module must reproduce the
+        # one of the package, otherwise the off-phase curves are meaningless
+        if package_energy is None or name not in package_energy.curves:
+            continue
+        own_total_error = metric(raw_station_energy - energy_error,
+                                 raw_station_energy, setup.y)
+        package_total_error = package_energy.curves[name]
+        n_compared = min(len(own_total_error), len(package_total_error))
+        own_total_error = own_total_error[:n_compared]
+        package_total_error = package_total_error[:n_compared]
+        comparable = np.isfinite(own_total_error) \
+            & np.isfinite(package_total_error)
+        if not np.allclose(own_total_error[comparable],
+                           package_total_error[comparable],
+                           rtol=1e-6, atol=1e-9):
+            largest_difference = np.max(np.abs(
+                own_total_error[comparable] - package_total_error[comparable]))
+            logging.warning(
+                "  case %s: %s energy error differs from the package "
+                "analysis (max |diff| %.3g); check the off-phase curves.",
+                case.value, name, largest_difference)
+    return curves
+
+
+def injection_curves(cases, analyses) -> dict[str, dict[str, np.ndarray]]:
+    """Extra curves of every analysis (gpod, loo, local).
+
+    Parameters
+    ----------
+    cases : sequence of CaseSnapshots
+        The simulations, in the order of the results in ``analyses``.
+    analyses : sequence of (str, str, object)
+        ``(key, title, result)`` as built in :func:`run`: ``result`` is a
+        ``GlobalPODResult``, a ``LeaveOneOutResult`` or a
+        :class:`LocalErrors`.
+
+    Returns
+    -------
+    dict of {str: dict of {str: ndarray, shape (n_cases, n_modes + 1)}}
+        ``{analysis key: {curve name: curves of all simulations}}``; the
+        names are those of :func:`injection_curves_of`.
+    """
+    from viv_rom.gpod.results import LeaveOneOutResult
+    from viv_rom.pod.preprocessing import remove_mean
+
+    # Energy-error metrics of the run, with the reference scale of the config
+    reference = getattr(cases[0].config, "energy_error_reference", "peak")
+    error_metrics = resolve_metrics(ENERGY_METRICS, reference)
+
+    curves_by_analysis = {}
+    for key, _, result in analyses:
+        curves_per_case = []
+        for case_index, case in enumerate(cases):
+            # The basis the case is reconstructed with and the fluctuation
+            # that is projected onto it
+            if isinstance(result, LocalErrors):
+                # Own single-simulation POD: its own mean removed
+                modes = result.cases[case_index].pod.modes
+                fluctuation = remove_mean(case.scaled)[0]
+            else:
+                # Global basis: all simulations (gpod) or all others (loo)
+                basis = result.bases[case_index] \
+                    if isinstance(result, LeaveOneOutResult) else result.basis
+                modes = basis.modes
+                fluctuation = basis.fluctuation(case)[0]
+            curves_per_case.append(injection_curves_of(
+                case, modes, fluctuation, error_metrics,
+                package_energy=result.cases[case_index].energy))
+
+        # Stack the simulations (all curves of an analysis have the same
+        # length; trim to the shortest to be safe)
+        stacked = {}
+        for name in curves_per_case[0]:
+            n_points = min(len(curves[name]) for curves in curves_per_case)
+            stacked[name] = np.array(
+                [curves[name][:n_points] for curves in curves_per_case])
+        curves_by_analysis[key] = stacked
+        logging.info("Injection diagnostics of %s done.", key)
+    return curves_by_analysis
 
 
 # =============================================================================
@@ -344,8 +991,7 @@ def modes_table(heading: str, values, curves: np.ndarray,
     lines = [heading, "-" * len(heading),
              f"Modes needed to reach the error threshold; columns: "
              f"{parameter_label}", ""]
-    lines.append(f"{head[0]:>7} |" + "".join(f"{h:>{width}}"
-                                              for h in head[1:])
+    lines.append(f"{head[0]:>7} |" + "".join(f"{h:>{width}}" for h in head[1:])
                  + f" |{'min':>{width}}{'max':>{width}}")
     lines.append("-" * len(lines[-1]))
     for label, cells, lo, hi in rows:
@@ -372,12 +1018,37 @@ def x_axis_limit(curves: np.ndarray, thresholds, name: str = "") -> int:
 
 
 def plot_error_curves(curves: np.ndarray, values, thresholds,
-                      metric: ErrorMetric, analysis_title: str,
-                      parameter_label: str, x_max: int | None = None):
+                      metric: ErrorMetric, analysis_key: str,
+                      analysis_title: str, parameter_label: str,
+                      x_max: int | None = None):
     """Error versus modes: one line per simulation, min-max band, thresholds.
 
-    ``x_max``: upper limit of the x-axis (default: :func:`x_axis_limit`).
-    Curves with fewer modes than ``x_max`` just end earlier.
+    Parameters
+    ----------
+    curves : ndarray, shape (n_cases, n_modes + 1)
+        Error (fraction, not %) of every simulation after ``r = 0..n_modes``
+        modes.
+    values : array_like, shape (n_cases,)
+        Sweep-parameter value of every simulation (colour of its line).
+    thresholds : sequence of float
+        Error thresholds (fractions), drawn as dashed lines if they lie
+        within the error axis.
+    metric : ErrorMetric
+        Labels the figure; ``metric.auto_ylim`` takes the limits of the error
+        axis from the data instead of the thresholds.
+    analysis_key : str
+        Key of the analysis.
+    analysis_title : str
+        Second line of the figure title.
+    parameter_label : str
+        Label of the colour bar.
+    x_max : int, optional
+        Upper limit of the x-axis (default: :func:`x_axis_limit`). Curves
+        with fewer modes than ``x_max`` just end earlier.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
     """
     import matplotlib.pyplot as plt
     from matplotlib import cm, colors
@@ -405,36 +1076,62 @@ def plot_error_curves(curves: np.ndarray, values, thresholds,
         "inferno_dark", plt.get_cmap("inferno")(np.linspace(0, 0.85, 256)))
 
     fig, ax = plt.subplots(figsize=FIG_SIZE, constrained_layout=True)
-    with np.errstate(all="ignore"):
+    # Columns without any value (e.g. the cosine where a vector vanishes) give
+    # NaN without a warning
+    with np.errstate(all="ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
         lo, hi = np.nanmin(pct, axis=0), np.nanmax(pct, axis=0)
     ax.fill_between(r, lo, hi, color="0.5", alpha=0.25, lw=0, zorder=1)
     for value, e in zip(values, pct):
         ax.plot(r, e, color=cmap(norm(value)), lw=1.2, zorder=2)
 
-    for thr in thresholds:
+    # Limits of the error axis [%]
+    top_thr = 100 * thresholds[-1]
+    finite_top = np.nanmax(pct) if np.isfinite(pct).any() else top_thr
+    bottom = 100 * thresholds[0] / 2.5
+    if metric.auto_ylim:
+        # The data decides (errors far below the thresholds): the lower limit
+        # is the decade of the smallest error that is not the plotting floor
+        # (at most 7 decades below the top), the upper limit just above the
+        # largest error
+        positive = pct[np.isfinite(pct) & (pct > 10 * floor)]
+        top = float(min(finite_top * 1.5, Y_TOP_MAX_PERCENT))
+        if positive.size:
+            bottom = max(10 ** np.floor(np.log10(positive.min())),
+                         top * 1e-7)
+        top = max(top, bottom * 10)
+    else:
+        # Thresholds decide: from just below the strictest one to above the
+        # loosest one, or the largest error if that is higher
+        top = float(np.clip(finite_top * 1.15, 2 * top_thr,
+                            Y_TOP_MAX_PERCENT))
+    # Only thresholds within the axis are drawn (and listed in the legend)
+    drawn = [thr for thr in thresholds
+             if metric.thresholds and bottom < 100 * thr < top]
+    for thr in drawn:
         ax.axhline(100 * thr, color="0.2", ls="--", lw=0.9, zorder=3)
         ax.text(0.99, 100 * thr, f"{100 * thr:g} %", ha="right", va="bottom",
                 fontsize=8, color="0.2", zorder=3,
                 transform=ax.get_yaxis_transform())
-
-    top_thr = 100 * thresholds[-1]
-    finite_top = np.nanmax(pct) if np.isfinite(pct).any() else top_thr
-    top = float(np.clip(finite_top * 1.15, 2 * top_thr, Y_TOP_MAX_PERCENT))
+    # Lower limit of the axis chosen in Y_MIN_DICT (None: automatic)
+    y_min = Y_MIN_DICT.get(metric.key, {}).get(analysis_key)
     if LOG_Y:
         ax.set_yscale("log")
-        ax.set_ylim(100 * thresholds[0] / 2.5, top)
+        ax.set_ylim(y_min or bottom, top)
     else:
-        ax.set_ylim(0, top)
+        ax.set_ylim(y_min or 0, top)
     ax.set_xlim(0, x_max)
     ax.xaxis.set_major_locator(MaxNLocator(integer=True))
     ax.grid(alpha=0.5, zorder=0, which="both" if LOG_Y else "major")
     ax.set_xlabel("Number of global modes r")
     ax.set_ylabel(metric.ylabel)
     ax.set_title(f"{metric.title}\n{analysis_title}", fontsize=10)
-    ax.legend(handles=[Patch(color="0.5", alpha=0.25, label="min-max range"),
-                       Line2D([], [], color="0.2", ls="--", lw=0.9,
-                              label="error thresholds")],
-              loc="upper right", fontsize=8,
+    # Legend: the threshold entry only if a threshold line is visible
+    handles = [Patch(color="0.5", alpha=0.25, label="min-max range")]
+    if drawn:
+        handles.append(Line2D([], [], color="0.2", ls="--", lw=0.9,
+                              label="error thresholds"))
+    ax.legend(handles=handles, loc="upper right", fontsize=8,
               bbox_to_anchor=(1.0, 1.0))
     fig.colorbar(cm.ScalarMappable(norm=norm, cmap=cmap), ax=ax,
                  label=parameter_label)
@@ -450,7 +1147,8 @@ SETTINGS = (
     "DATA_DIRS", "POD_FIELD", "NORMALIZER", "FRAME", "R_ROOT", "F_FORCING",
     "DT", "N_SKIP_PERIODS", "N_SKIP", "BLADE_FILE", "FILE_PATTERN",
     "CENTERING", "WEIGHTING", "N_MODES_MAX", "RUN_LOO", "RUN_LOCAL",
-    "ERROR_THRESHOLDS", "FORCE_METRIC", "ENERGY_METRICS", "LOG_Y", "Y_TOP_MAX_PERCENT", "X_AXIS",
+    "ERROR_THRESHOLDS", "FORCE_METRIC", "ENERGY_METRICS",
+    "INJECTION_DIAGNOSTICS", "LOG_Y", "Y_TOP_MAX_PERCENT", "X_AXIS",
     "FIG_SIZE", "DPI")
 SETTINGS_FILENAME = "error_curves_config.json"
 
@@ -537,19 +1235,13 @@ def save_settings(config: GlobalPODConfig, output_dir: Path) -> Path:
 # =============================================================================
 # Run
 # =============================================================================
-def run(config: GlobalPODConfig, output_dir: Path, *, loader=None,
+def run(config: GlobalPODConfig, output_dir: Path, *,
         run_loo: bool | None = None, thresholds=None) -> str:
     """Run gpod (+ loo), write the figures and the tables; returns the text.
 
     ``run_loo`` and ``thresholds`` default to ``RUN_LOO`` and
     ``ERROR_THRESHOLDS``.
     """
-    import matplotlib.pyplot as plt
-
-    from viv_rom.gpod.analysis import (analyse_snapshots,
-                                       leave_one_out_snapshots)
-    from viv_rom.gpod.snapshots import load_snapshots
-    from viv_rom.loading import load_case
 
     run_loo = RUN_LOO if run_loo is None else run_loo
     thresholds = sorted(float(t) for t in (
@@ -559,7 +1251,7 @@ def run(config: GlobalPODConfig, output_dir: Path, *, loader=None,
     save_settings(config, output_dir)
     label = sweep_parameter(config.parameter).label
 
-    cases, missing = load_snapshots(config, loader or load_case)
+    cases, missing = load_snapshots(config, load_case)
     logging.info("Global POD ...")
     result = analyse_snapshots(cases, config, missing=missing)
     analyses = [("gpod", "Global POD (in-sample)", result)]
@@ -567,7 +1259,6 @@ def run(config: GlobalPODConfig, output_dir: Path, *, loader=None,
         logging.info("Leave-one-out analysis ...")
         loo = leave_one_out_snapshots(cases, config, with_energy=True)
         analyses.append(("loo", "Leave-one-out", loo))
-    del cases
     if RUN_LOCAL:
         if result.has_local:
             analyses.append(("local", "Local POD (own basis of each "
@@ -575,6 +1266,14 @@ def run(config: GlobalPODConfig, output_dir: Path, *, loader=None,
         else:
             logging.warning("RUN_LOCAL is set but the result has no local "
                             "PODs (config.compute_local is off): skipped.")
+    # Curves that need the snapshots (motion shape, velocity phase): compute
+    # them before the snapshots are deleted
+    extras = injection_curves(cases, analyses) if INJECTION_DIAGNOSTICS \
+        else {}
+    del cases
+    # Let the metrics read these curves as ``res.extra``
+    analyses = [(key, title, Curves(res, extras.get(key)))
+                for key, title, res in analyses]
 
     base = config.base
     text = ["Global POD reconstruction error vs. number of modes",
@@ -586,32 +1285,48 @@ def run(config: GlobalPODConfig, output_dir: Path, *, loader=None,
             f"Centering: {config.centering}, weighting: {config.weighting}, "
             f"modes analysed: {result.n_modes}",
             f"Force error metric: {FORCE_METRIC}; energy error metrics: "
-            f"{', '.join(ENERGY_METRICS)}",
+            f"{', '.join(ENERGY_METRICS)}; injection diagnostics: "
+            f"{'on' if INJECTION_DIAGNOSTICS else 'off'}",
             "Thresholds: " + ", ".join(f"{100 * t:g} %" for t in thresholds),
             ""]
     if missing:
         text += [f"Missing values (no file): {list(missing)}", ""]
 
-    if X_AXIS not in ("individual", "shared"):
-        raise ValueError(f"X_AXIS must be 'individual' or 'shared', got "
-                         f"{X_AXIS!r}.")
-    for metric in build_metrics(result):
+    # First pass: curves of every metric and analysis and the x-axis limits
+    # of the metrics that have thresholds to reach
+    computed = []
+    for metric in build_metrics(analyses[0][2]):
         all_curves = [metric.curves(res) for _, _, res in analyses]
-        limits = [x_axis_limit(c, thresholds, f"{title} / {metric.title}")
-                  for c, (_, title, _) in zip(all_curves, analyses)]
-        if X_AXIS == "shared":
-            limits = [max(limits)] * len(limits)
+        limits = None
+        if metric.table:
+            limits = [x_axis_limit(c, thresholds, f"{title} / {metric.title}")
+                      if key not in ("energy_offphase_rms",
+                                     "energy_offphase_total", "phi_perp")
+                      else None
+                      for c, (key, title, _) in zip(all_curves, analyses)]
+            if X_AXIS is XAxisMode.SHARED:
+                limits = [np.nanmax(limits)] * len(limits)
+        computed.append((metric, all_curves, limits))
+    # metrics without thresholds to reach (the off-phase parts) follow the
+    # axes of the others
+    follow = max((x for _, _, ls in computed if ls for x in ls), default=None)
+    # Second pass: figures and tables
+    for metric, all_curves, limits in computed:
+        if limits is None:
+            limits = [follow if follow is not None else c.shape[1] - 1
+                      for c in all_curves]
         for (key, title, res), curves, x_max in zip(analyses, all_curves,
                                                     limits):
             fig = plot_error_curves(curves, res.values, thresholds, metric,
-                                    title, label, x_max)
+                                    key, title, label, x_max=x_max)
             fig_name = f"error_curves_{key}_{metric.key}"
             fig.savefig(output_dir / (fig_name + ".png"), dpi=DPI)
             fig.savefig(output_dir / (fig_name + ".svg"))
             plt.close(fig)
             logging.info("Saved %s", output_dir / fig_name)
-            text += modes_table(f"{title}: {metric.title}", res.values,
-                                curves, thresholds, label) + ["", ""]
+            if metric.table:
+                text += modes_table(f"{title}: {metric.heading}", res.values,
+                                    curves, thresholds, label) + ["", ""]
 
     summary = "\n".join(text).rstrip() + "\n"
     print("\n" + summary)

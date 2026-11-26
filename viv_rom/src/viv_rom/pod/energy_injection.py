@@ -165,12 +165,13 @@ def work_alignment_weights(y: np.ndarray, motion: ForcedMotion,
                            ) -> np.ndarray:
     """Weights ``w`` turning a spatial mode into its work factor.
 
-    The fundamental of mode ``k`` with coefficient ``A sin(omega t + phi)``
-    injects, over whole periods,
+    A mode ``k`` with mode shape ``phi_k`` only injects energy at the
+    fundamental harmonic ``A sin(omega t + theta)`` over whole periods. The
+    energy injection is proportional to
 
-        ``E_k ~ A * sin(phi) * sum_i integral phi_k^i(y) * psi_i(y) dy``
+        ``E_k ~ A * sin(theta) * sum_i integral phi_k^i(y) * psi_i(y) dy``
 
-    (``psi_i`` the motion shape of component ``i``; positive constants
+    (``psi_i`` the motion shape of component ``i`` (x, z); positive constants
     dropped). For a mode computed in a normalised space (field scaled by
     ``scaling`` per point) the physical mode is ``phi / scaling``, hence
 
@@ -193,6 +194,12 @@ def work_alignment_weights(y: np.ndarray, motion: ForcedMotion,
         field is expressed in (:func:`viv_rom.domain.frames.frame_modeshapes`).
         Default: the edgewise and flapwise mode shapes of ``motion``, i.e.
         the blade frame.
+
+    Returns
+    -------
+    np.ndarray
+        The work factors ```w`` so that
+        ``w @ phi_k = sum_i integral phi_k^i(y) * psi_i(y) dy``
     """
     q = trapezoid_weights(y)
     if shapes is None:
