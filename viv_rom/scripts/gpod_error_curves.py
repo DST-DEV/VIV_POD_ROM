@@ -126,9 +126,26 @@ class XAxisMode(Enum):
     individual: every plot extends to the number of modes its own slowest
                 simulation needs for the strictest threshold
     shared:     the plots of one metric (gpod, loo and local) all use the
-                largest of these limits, so they can be compared directly"""
+                largest of these limits, so they can be compared directly
+    full:       Include all modes from the basis.
+    """
     INDIVIDUAL = "Based on each plots own slowest simulation"
     SHARED = "Based on the slowest simulation across gpod, loo and local"
+    FULL = "Entire basis size"
+
+
+class YAxisMode(Enum):
+    """Limits of the error axis
+    thresholds: from just below the strictest error threshold up to above the
+                loosest one (or the largest error). Errors below the strictest
+                threshold are cut off; that is what happens to a curve that
+                keeps falling on an x-axis shared with slower plots.
+    data:       from the data: the lower limit is the decade of the smallest
+                error shown (at most 7 decades below the top), so the whole
+                curves are visible. Thresholds outside this range are not
+                drawn."""
+    THRESHOLDS = "Based on the error thresholds"
+    DATA = "Based on the smallest and largest error shown"
 
 
 # =============================================================================
@@ -161,7 +178,7 @@ DATA_DIRS: dict[Sweep, Path] = {
 }
 
 POD_FIELD = "combined"
-NORMALIZER = ("dynamic_pressure", "work")
+NORMALIZER = ("dynamic_pressure",)
 FRAME = "blade"
 
 R_ROOT = 2.8       # [m] Blade root radius
@@ -214,7 +231,11 @@ Y_TOP_MAX_PERCENT = 200.0   # upper limit of the error axis (errors above are
 FIG_SIZE = (7.5, 4.8)
 DPI = 150
 
-X_AXIS = XAxisMode.INDIVIDUAL
+X_AXIS = XAxisMode.SHARED
+# Limits of the error axis of all plots. THRESHOLDS crops the curves below the
+# strictest threshold; DATA shows them down to their smallest error (metrics
+# with ``auto_ylim`` always use the data). Y_MIN_DICT overrides the lower limit
+Y_AXIS = YAxisMode.DATA
 Y_MIN_DICT = {"force_normalized": {"local": None, "gpod": None, "loo": None},
               "force_physical": {"local": None, "gpod": None, "loo": None},
               "energy_rms": {"local": None, "gpod": None, "loo": None},
@@ -226,6 +247,18 @@ Y_MIN_DICT = {"force_normalized": {"local": None, "gpod": None, "loo": None},
               "phi_perp": {"local": 2e1, "gpod": 2e1, "loo": 2e1},
               "inphase_residual": {"local": None, "gpod": None, "loo": None},
               "alignment": {"local": None, "gpod": None, "loo": None}}
+Y_MAX_DICT = {"force_normalized": {"local": None, "gpod": None, "loo": None},
+              "force_physical": {"local": None, "gpod": None, "loo": None},
+              "energy_rms": {"local": None, "gpod": None, "loo": None},
+              "energy_total": {"local": None, "gpod": None, "loo": None},
+              "energy_offphase_rms": {"local": None, "gpod": None,
+                                      "loo": None},
+              "energy_offphase_total": {"local": None, "gpod": None,
+                                        "loo": None},
+              "phi_perp": {"local": None, "gpod": None, "loo": None},
+              "inphase_residual": {"local": None, "gpod": None, "loo": None},
+              "alignment": {"local": 100, "gpod": 100, "loo": 100}}
+
 
 # =============================================================================
 # Case configs
@@ -313,6 +346,9 @@ class ErrorMetric:
     thresholds : bool
         Whether the error thresholds are drawn (False for quantities that are
         no errors, e.g. a cosine).
+    log_y : None | bool
+        Whether the y-axis should be logarithmic. If None, use global
+        setting ``LOG_Y``.
     """
     key: str                     # used in file names
     title: str                   # figure title (may contain mathtext)
@@ -322,6 +358,7 @@ class ErrorMetric:
     table: bool = True           # modes-needed table, own x-axis limit
     auto_ylim: bool = False      # y-axis from the data, not the thresholds
     thresholds: bool = True      # draw the error thresholds
+    log_y: bool | None = None    # Use global setting LOG_Y
 
     @property
     def heading(self) -> str:
@@ -450,7 +487,7 @@ def build_metrics(result) -> list[ErrorMetric]:
                   r"in-phase residual $|\cos\,\theta_r|$",
             ylabel=r"$|\cos\,\theta_r|$ [%]",
             curves=lambda res: res.extra["alignment"],
-            table=False, auto_ylim=True, thresholds=False))
+            table=False, auto_ylim=True, log_y=False, thresholds=False))
     # Error of every energy metric that stems from non-harmonic or
     # out-of-phase content (one per aggregation, like the energy metrics)
     for name in ENERGY_METRICS:
@@ -1034,8 +1071,8 @@ def plot_error_curves(curves: np.ndarray, values, thresholds,
         Error thresholds (fractions), drawn as dashed lines if they lie
         within the error axis.
     metric : ErrorMetric
-        Labels the figure; ``metric.auto_ylim`` takes the limits of the error
-        axis from the data instead of the thresholds.
+        Labels the figure; ``metric.auto_ylim`` (or ``Y_AXIS`` = DATA) takes
+        the limits of the error axis from the data instead of the thresholds.
     analysis_key : str
         Key of the analysis.
     analysis_title : str
@@ -1089,7 +1126,7 @@ def plot_error_curves(curves: np.ndarray, values, thresholds,
     top_thr = 100 * thresholds[-1]
     finite_top = np.nanmax(pct) if np.isfinite(pct).any() else top_thr
     bottom = 100 * thresholds[0] / 2.5
-    if metric.auto_ylim:
+    if metric.auto_ylim or Y_AXIS is YAxisMode.DATA:
         # The data decides (errors far below the thresholds): the lower limit
         # is the decade of the smallest error that is not the plotting floor
         # (at most 7 decades below the top), the upper limit just above the
@@ -1115,11 +1152,13 @@ def plot_error_curves(curves: np.ndarray, values, thresholds,
                 transform=ax.get_yaxis_transform())
     # Lower limit of the axis chosen in Y_MIN_DICT (None: automatic)
     y_min = Y_MIN_DICT.get(metric.key, {}).get(analysis_key)
-    if LOG_Y:
+    y_max = Y_MAX_DICT.get(metric.key, {}).get(analysis_key)
+    log_y = metric.log_y if metric.log_y is not None else LOG_Y
+    if log_y:
         ax.set_yscale("log")
-        ax.set_ylim(y_min or bottom, top)
+        ax.set_ylim(y_min or bottom, y_max or top)
     else:
-        ax.set_ylim(y_min or 0, top)
+        ax.set_ylim(y_min or 0, y_max or top)
     ax.set_xlim(0, x_max)
     ax.xaxis.set_major_locator(MaxNLocator(integer=True))
     ax.grid(alpha=0.5, zorder=0, which="both" if LOG_Y else "major")
@@ -1149,7 +1188,7 @@ SETTINGS = (
     "CENTERING", "WEIGHTING", "N_MODES_MAX", "RUN_LOO", "RUN_LOCAL",
     "ERROR_THRESHOLDS", "FORCE_METRIC", "ENERGY_METRICS",
     "INJECTION_DIAGNOSTICS", "LOG_Y", "Y_TOP_MAX_PERCENT", "X_AXIS",
-    "FIG_SIZE", "DPI")
+    "Y_AXIS", "FIG_SIZE", "DPI")
 SETTINGS_FILENAME = "error_curves_config.json"
 
 
@@ -1177,6 +1216,10 @@ def _decode(name: str, value):
         return Sweep[value]
     if name == "SWEEP_MODE":
         return SweepMode[value]
+    if name == "X_AXIS":
+        return XAxisMode[value]
+    if name == "Y_AXIS":
+        return YAxisMode[value]
     if name == "SWEEP_VALUES":
         return {Sweep[k]: list(v) for k, v in value.items()}
     if name == "DATA_DIRS":
@@ -1317,8 +1360,10 @@ def run(config: GlobalPODConfig, output_dir: Path, *,
                       for c in all_curves]
         for (key, title, res), curves, x_max in zip(analyses, all_curves,
                                                     limits):
+            x_max = curves[0].shape[1] - 1 if X_AXIS is XAxisMode.FULL else x_max
             fig = plot_error_curves(curves, res.values, thresholds, metric,
-                                    key, title, label, x_max=x_max)
+                                    key, title, label,
+                                    x_max=x_max)
             fig_name = f"error_curves_{key}_{metric.key}"
             fig.savefig(output_dir / (fig_name + ".png"), dpi=DPI)
             fig.savefig(output_dir / (fig_name + ".svg"))
