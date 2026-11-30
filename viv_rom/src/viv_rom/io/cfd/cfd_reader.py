@@ -79,7 +79,8 @@ class HyReader:
     def retrieve_force_field(self, amplitude: float, pitch: float,
                              inclination: float, wind_speed: float,
                              n_skip: int = 0, n_last: None | int = None,
-                             y_root: None | float = None
+                             y_root: None | float = None,
+                             y_tip: None | float = None
                              ) -> ForceFieldFile:
         """Retrieve a force field file given a simulation parameter set.
 
@@ -101,6 +102,10 @@ class HyReader:
             Blade root diameter [m]. Only spanwise stations with y larger or
             equal than this value are kept. If None, keep all values.
             Default is None.
+        y_root : None | float, optional
+            Blade tip diameter [m]. Only spanwise stations with y smaller or
+            equal than this value are kept. If None, keep all values.
+            Default is None.
 
         Returns
         -------
@@ -112,7 +117,7 @@ class HyReader:
         """
         file_path = self.path_for(amplitude, pitch, inclination, wind_speed)
         data = self.read_hy(path=file_path, n_skip=n_skip, n_last=n_last,
-                            y_root=y_root)
+                            y_root=y_root, y_tip=y_tip)
 
         return ForceFieldFile(
             source_file=file_path,
@@ -125,7 +130,8 @@ class HyReader:
 
     @staticmethod
     def read_hy(path: Path, n_skip: int = 0, n_last: None | int = None,
-                y_root: None | float = None
+                y_root: None | float = None,
+                y_tip: None | float = None
                 ) -> ForceFieldData:
         """Load a ``.1HY`` sectional-force file.
 
@@ -150,6 +156,10 @@ class HyReader:
             Default is None.
         y_root : None | float, optional
             Blade root diameter [m]. Only spanwise stations with y larger or
+            equal than this value are kept. If None, keep all values.
+            Default is None.
+        y_root : None | float, optional
+            Blade tip diameter [m]. Only spanwise stations with y smaller or
             equal than this value are kept. If None, keep all values.
             Default is None.
 
@@ -184,4 +194,11 @@ class HyReader:
             y = y[y_mask]
             Fx = Fx[:, y_mask]
             Fz = Fz[:, y_mask]
+
+        if y_tip:
+            y_mask = y <= y_tip
+            y = y[y_mask]
+            Fx = Fx[:, y_mask]
+            Fz = Fz[:, y_mask]
+
         return ForceFieldData(y=y, t=t, Fx=Fx.T, Fz=Fz.T)

@@ -51,6 +51,10 @@ class CaseConfig:
         Blade root diameter [m]. Only spanwise stations with y larger or equal
         than this value are considered. If None, consider all spanwise
         positions.
+    y_root : float or None
+        Blade tip diameter [m]. Only spanwise stations with y smaller or equal
+        than this value are considered. If None, consider all spanwise
+        positions.
     f_forcing : float
         Prescribed excitation frequency [Hz].
     motion : ForcedMotion
@@ -90,6 +94,7 @@ class CaseConfig:
     n_skip: int = 0
     n_last: int | None = None
     y_root: float | None = 2.8
+    y_tip: float | None = 98.9
     f_forcing: float = 0.67
     motion: ForcedMotion = field(default=FIRST_EDGEWISE_MODE, repr=False)
     motion_amplitude: float | None = None
