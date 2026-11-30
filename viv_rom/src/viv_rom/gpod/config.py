@@ -165,6 +165,7 @@ class GlobalPODConfig:
         changes = {self.parameter: int(value)}
         if int(value) in self.n_skip_overrides:
             changes["n_skip"] = self.n_skip_overrides[int(value)]
+            changes["n_skip_cycles"] = None     # the override is in rows
         return dataclasses.replace(self.base, **changes)
 
     @property

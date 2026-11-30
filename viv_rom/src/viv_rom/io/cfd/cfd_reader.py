@@ -13,6 +13,7 @@ The loaded data are returned as :class:`ForceFieldData` and
 """
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import numpy as np
@@ -25,6 +26,46 @@ FILE_PATTERN_PIAU = "p{pitch:.2f}i{incl:02.2f}a{amp:1.2f}u{speed:.2f}"
 
 FILE_PATTERNS = {"apiu": FILE_PATTERN_APIU,
                  "piau": FILE_PATTERN_PIAU}
+
+logger = logging.getLogger(__name__)
+
+#: Relative tolerance within which a forcing period counts as a whole number
+#: of samples (absorbs the round-off of the time column of the files).
+_SAMPLES_PER_CYCLE_RTOL = 1e-3
+
+
+def rows_for_cycles(t: np.ndarray, n_cycles: int, f_forcing: float) -> int:
+    """Number of rows that make up ``n_cycles`` motion cycles.
+
+    Parameters
+    ----------
+    t : ndarray
+        Time column of the whole file [s]; its mean step gives the sampling
+        interval (robust against the round-off of the file).
+    n_cycles : int
+        Number of full motion cycles.
+    f_forcing : float
+        Motion (forcing) frequency [Hz].
+
+    Notes
+    -----
+    A forcing period that is not a whole number of rows (within
+    ``_SAMPLES_PER_CYCLE_RTOL``) is reported and the result rounded to the
+    nearest row.
+    """
+    if len(t) < 2:
+        raise ValueError("At least two rows are needed to convert motion "
+                         "cycles into rows.")
+    dt = float((t[-1] - t[0]) / (len(t) - 1))
+    per_cycle = 1.0 / (f_forcing * dt)
+    if abs(per_cycle - round(per_cycle)) <= _SAMPLES_PER_CYCLE_RTOL * \
+            per_cycle:
+        per_cycle = float(round(per_cycle))
+    else:
+        logger.warning("  forcing period is %.3f rows (not an integer); "
+                       "skipping %d cycle(s) is approximate.", per_cycle,
+                       n_cycles)
+    return int(round(n_cycles * per_cycle))
 
 
 def available_file_patterns():
@@ -80,7 +121,9 @@ class HyReader:
                              inclination: float, wind_speed: float,
                              n_skip: int = 0, n_last: None | int = None,
                              y_root: None | float = None,
-                             y_tip: None | float = None
+                             y_tip: None | float = None,
+                             n_skip_cycles: None | int = None,
+                             f_forcing: None | float = None
                              ) -> ForceFieldFile:
         """Retrieve a force field file given a simulation parameter set.
 
@@ -106,6 +149,14 @@ class HyReader:
             Blade tip diameter [m]. Only spanwise stations with y smaller or
             equal than this value are kept. If None, keep all values.
             Default is None.
+        n_skip_cycles : None | int, optional
+            Number of full motion cycles to skip at the beginning of the
+            file (the file is assumed to start at the beginning of a cycle).
+            Needs ``f_forcing``. Cannot be combined with ``n_skip``.
+            Default is None.
+        f_forcing : None | float, optional
+            Motion (forcing) frequency [Hz], to convert ``n_skip_cycles``
+            into rows.
 
         Returns
         -------
@@ -116,8 +167,9 @@ class HyReader:
             associated :class:`ForceFieldData`.
         """
         file_path = self.path_for(amplitude, pitch, inclination, wind_speed)
-        data = self.read_hy(path=file_path, n_skip=n_skip, n_last=n_last,
-                            y_root=y_root, y_tip=y_tip)
+        data, n_skipped = self._read_hy(
+            path=file_path, n_skip=n_skip, n_last=n_last, y_root=y_root,
+            y_tip=y_tip, n_skip_cycles=n_skip_cycles, f_forcing=f_forcing)
 
         return ForceFieldFile(
             source_file=file_path,
@@ -125,13 +177,16 @@ class HyReader:
             pitch=pitch,
             inclination=inclination,
             wind_speed=wind_speed,
-            data=data
+            data=data,
+            n_skipped=n_skipped
         )
 
     @staticmethod
     def read_hy(path: Path, n_skip: int = 0, n_last: None | int = None,
                 y_root: None | float = None,
-                y_tip: None | float = None
+                y_tip: None | float = None,
+                n_skip_cycles: None | int = None,
+                f_forcing: None | float = None
                 ) -> ForceFieldData:
         """Load a ``.1HY`` sectional-force file.
 
@@ -162,6 +217,13 @@ class HyReader:
             Blade tip diameter [m]. Only spanwise stations with y smaller or
             equal than this value are kept. If None, keep all values.
             Default is None.
+        n_skip_cycles : None | int, optional
+            Number of full motion cycles to skip at the beginning of the
+            file; the file is assumed to start at the beginning of a cycle.
+            One cycle is ``1 / (f_forcing * dt)`` rows. Cannot be combined
+            with ``n_skip``. Default is None.
+        f_forcing : None | float, optional
+            Motion (forcing) frequency [Hz]; required with ``n_skip_cycles``.
 
         Returns
         -------
@@ -170,12 +232,48 @@ class HyReader:
             The returned dataclass contains the time steps, spanwise section
             positions, edgewise sectional forces (Fx), and flapwise sectional
             forces (Fz).
+
+        Raises
+        ------
+        ValueError
+            If both ``n_skip`` and ``n_skip_cycles`` are given, if
+            ``n_skip_cycles`` is negative or comes without ``f_forcing``, or
+            if it skips the whole file.
         """
+        return HyReader._read_hy(
+            path, n_skip=n_skip, n_last=n_last, y_root=y_root, y_tip=y_tip,
+            n_skip_cycles=n_skip_cycles, f_forcing=f_forcing)[0]
+
+    @staticmethod
+    def _read_hy(path: Path, n_skip: int = 0, n_last: None | int = None,
+                 y_root: None | float = None, y_tip: None | float = None,
+                 n_skip_cycles: None | int = None,
+                 f_forcing: None | float = None
+                 ) -> tuple[ForceFieldData, int]:
+        """:meth:`read_hy`, also returning the number of rows skipped."""
         if not path.suffix == ".1HY":
             raise ValueError("Invalid file type. Expected a .HY file, not "
                              f"'{path.suffix}'.")
+        if n_skip_cycles is not None:
+            if n_skip:
+                raise ValueError("n_skip and n_skip_cycles cannot both be "
+                                 "given: skip either rows or whole motion "
+                                 "cycles.")
+            if n_skip_cycles < 0:
+                raise ValueError("n_skip_cycles must be >= 0, got "
+                                 f"{n_skip_cycles}.")
+            if f_forcing is None or f_forcing <= 0:
+                raise ValueError("n_skip_cycles needs the forcing frequency "
+                                 "f_forcing [Hz] (> 0).")
 
         data = np.loadtxt(path, comments="#")
+        if n_skip_cycles is not None:
+            n_skip = rows_for_cycles(data[:, 1], n_skip_cycles, f_forcing)
+            if n_skip >= len(data):
+                raise ValueError(
+                    f"Skipping {n_skip_cycles} motion cycle(s) ({n_skip} "
+                    f"rows) leaves nothing of {path.name} "
+                    f"({len(data)} rows).")
         if n_skip:
             data = data[n_skip:]
         if n_last:
@@ -201,4 +299,4 @@ class HyReader:
             Fx = Fx[:, y_mask]
             Fz = Fz[:, y_mask]
 
-        return ForceFieldData(y=y, t=t, Fx=Fx.T, Fz=Fz.T)
+        return ForceFieldData(y=y, t=t, Fx=Fx.T, Fz=Fz.T), int(n_skip)

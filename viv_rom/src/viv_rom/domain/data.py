@@ -27,6 +27,9 @@ class ForceFieldFile:
     inclination: float = field(doc="Inclination angle of the blade [deg]")
     wind_speed: float = field(doc="Mean wind speed [m/s]")
     data: ForceFieldData = field(repr=False, compare=True)
+    n_skipped: int = field(default=0, doc="Rows dropped from the start of "
+                           "the file (``n_skip``, or ``n_skip_cycles`` "
+                           "converted to rows).")
 
 
 class ForceFileView:

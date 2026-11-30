@@ -101,7 +101,8 @@ def crop_to_last(force_file: ForceFieldFile, n_keep: int) -> ForceFieldFile:
     return ForceFieldFile(
         source_file=force_file.source_file, amplitude=force_file.amplitude,
         pitch=force_file.pitch, inclination=force_file.inclination,
-        wind_speed=force_file.wind_speed, data=data)
+        wind_speed=force_file.wind_speed, data=data,
+        n_skipped=force_file.n_skipped)
 
 
 def snapshots_from_force_file(force_file: ForceFieldFile, config: PODConfig,

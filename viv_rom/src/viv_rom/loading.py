@@ -21,7 +21,8 @@ def load_case(config: CaseConfig, wind_speed: int | None = None
     Parameters
     ----------
     config : CaseConfig
-        Case selection and trimming (``n_skip``, ``n_last``).
+        Case selection and trimming (``n_skip`` or ``n_skip_cycles``,
+        ``n_last``).
     wind_speed : int, optional
         Override ``config.wind_speed``.
 
@@ -37,7 +38,8 @@ def load_case(config: CaseConfig, wind_speed: int | None = None
         inclination=config.inclination,
         wind_speed=config.wind_speed if wind_speed is None else wind_speed,
         n_skip=config.n_skip, n_last=config.n_last, y_root=config.y_root,
-        y_tip=config.y_tip)
+        y_tip=config.y_tip, n_skip_cycles=config.n_skip_cycles,
+        f_forcing=config.f_forcing)
 
 
 def case_file_path(config: CaseConfig) -> Path:

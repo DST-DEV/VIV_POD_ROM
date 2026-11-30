@@ -29,6 +29,12 @@ Methods (one subpackage each):
 The force frame is a shared case option (`--frame`, `CaseConfig.frame`) of
 every method -- see *Force frame* below.
 
+The initial transient of the `.1HY` files is dropped with `--n-skip ROWS`
+(`CaseConfig.n_skip`) or, as whole motion cycles, with `--n-skip-cycles N`
+(`CaseConfig.n_skip_cycles`; the file is assumed to start at the beginning of
+a cycle, one cycle being `1 / (f_forcing * dt)` rows). The two cannot be
+combined: giving both is an error.
+
 Shortcuts `viv-pod`, `viv-spectral` and `viv-spod`, and `python -m viv_rom.pod` /
 `python -m viv_rom.spectral` / `python -m viv_rom.spod`, run a single method. Figures go to
 `results/<case>/u<speed>/<method>` unless `-o` is given.
@@ -236,7 +242,7 @@ The decisions that matter, all options of `GlobalPODConfig` / `viv gpod`:
 | `centering` | `case` (default), `global`, `none`, or your own | `case`: each simulation's own mean is removed, the modes describe fluctuations and the mean field must be modelled separately. `global`: one common mean (average of the case means), the case-to-case mean differences then occupy modes. `none`: nothing removed |
 | `weighting` | `time_average` (default), `snapshots`, `unit_energy`, or your own | weight `w_c` of a case: `1/n_c` (every case contributes its time-averaged covariance), `1` (plain concatenation: longer records dominate), `1/norm(D'_c)^2` (all cases equally energetic). Weights only select the basis |
 | `whole_periods`, `n_periods` | `True`, `None` | crop every case to a whole number of forcing periods (oldest samples dropped), or to exactly the last `n` periods. A partial cycle biases the mean and the energy integral |
-| `n_skip_overrides` | `{value: rows}` | per-value initial transient (a longer one at low wind speed, say) |
+| `n_skip_overrides` | `{value: rows}` | per-value initial transient (a longer one at low wind speed, say). Replaces `n_skip` / `n_skip_cycles` of `base` for that value |
 | `n_modes_keep` | `None` | truncate the basis |
 | `force_tolerance`, `force_error_metrics` (of `base`) | `0.01`, `("rms", "energy")` | "modes required" criteria of the force field (below). The same settings as `viv pod` (see "Reconstruction threshold and force error"); `--force-tolerance`, `--force-metrics`. `GlobalPODConfig.force_tolerance` / `.force_error_metrics` read them from `base` |
 | `energy_comparison_metrics` | `("rms", "total")` | "modes required" criteria of the energy injection (tolerance: `energy_tolerance` of `base`); `--compare-energy-metrics` |

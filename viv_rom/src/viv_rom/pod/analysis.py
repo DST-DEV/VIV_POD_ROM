@@ -64,7 +64,8 @@ class AnalysisOptions(DiagnosticsOptions):
         return cls(
             n_modes_show=base.n_modes_show, energy=base.energy,
             phases=base.phases, force=base.force,
-            power=PowerOptions(n_skip=config.n_skip, n_last=config.n_last)
+            power=PowerOptions(n_skip=config.n_skip, n_last=config.n_last,
+                               n_skip_cycles=config.n_skip_cycles)
             if config.do_power_check else None,
             station_y=config.station_y, tolerance=config.force_tolerance)
 

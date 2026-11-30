@@ -44,9 +44,16 @@ class CaseConfig:
         :attr:`viv_rom.io.cfd.cfd_reader.FILE_PATTERNS`.
     n_skip : int
         Rows dropped as initial transient (200 rows is one full period).
+        Mutually exclusive with ``n_skip_cycles``.
     n_last : int or None
         Rows kept after ``n_skip``. ``None`` keeps everything (recommended:
         several periods, so lock-in / beating behaviour is visible).
+    n_skip_cycles : int or None
+        Full motion cycles dropped as initial transient, counted from the
+        start of the file (which is assumed to start at the beginning of a
+        cycle). One cycle is ``1 / (f_forcing * dt)`` rows. ``None`` (the
+        default) skips no cycles. Giving both this and a non-zero ``n_skip``
+        raises a ``ValueError``.
     y_root : float or None
         Blade root diameter [m]. Only spanwise stations with y larger or equal
         than this value are considered. If None, consider all spanwise
@@ -93,6 +100,7 @@ class CaseConfig:
     file_pattern: str = "piau"
     n_skip: int = 0
     n_last: int | None = None
+    n_skip_cycles: int | None = None
     y_root: float | None = 2.8
     y_tip: float | None = 98.9
     f_forcing: float = 0.67
@@ -104,6 +112,14 @@ class CaseConfig:
     def __post_init__(self):
         self.data_dir = Path(self.data_dir)
         self.blade_file = Path(self.blade_file)
+        if self.n_skip_cycles is not None:
+            if self.n_skip:
+                raise ValueError(
+                    "n_skip and n_skip_cycles cannot both be given: skip "
+                    "either rows or whole motion cycles.")
+            if self.n_skip_cycles < 0:
+                raise ValueError("n_skip_cycles must be >= 0, got "
+                                 f"{self.n_skip_cycles}.")
         self.frame_instance()       # fail early on an unknown frame name
 
     @classmethod

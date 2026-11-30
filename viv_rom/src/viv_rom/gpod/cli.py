@@ -50,7 +50,8 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     g.add_argument("--n-skip-override", nargs="+", default=[],
                    metavar="VALUE=ROWS",
                    help="initial-transient rows to drop for single values, "
-                        "e.g. 6=2400 8=1800 (others use --n-skip)")
+                        "e.g. 6=2400 8=1800 (others use --n-skip "
+                        "or --n-skip-cycles)")
     g.add_argument("--strict", action="store_true",
                    help="fail if a requested simulation has no data file "
                         "(default: skip it)")

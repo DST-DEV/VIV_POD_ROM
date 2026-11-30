@@ -43,9 +43,18 @@ def add_case_arguments(parser: argparse.ArgumentParser,
                         choices=available_file_patterns(),
                         default=d.file_pattern,
                         help="File naming pattern (default: %(default)s)")
-    parser.add_argument("--n-skip", type=int, default=d.n_skip,
+    # default None (not d.n_skip): lets case_kwargs notice that the option
+    # was given, to refuse it together with --n-skip-cycles
+    parser.add_argument("--n-skip", type=int, default=None,
                         help="initial-transient rows to drop "
-                             "(default: %(default)s)")
+                             f"(default: {d.n_skip}); cannot be combined "
+                             "with --n-skip-cycles")
+    parser.add_argument("--n-skip-cycles", type=int, default=None,
+                        help="initial-transient full motion cycles to drop "
+                             "from the start of the file (assumed to start "
+                             "at the beginning of a cycle; one cycle is "
+                             "1/(f_forcing*dt) rows); cannot be combined "
+                             "with --n-skip")
     parser.add_argument("--n-last", type=int, default=d.n_last,
                         help="rows to keep after --n-skip (default: all)")
     parser.add_argument("--f-forcing", type=float, default=d.f_forcing,
@@ -103,13 +112,13 @@ def add_sweep_arguments(parser: argparse.ArgumentParser) -> None:
                      for n in names]
         else:
             names = [[n] for n in names]
-        g.add_argument(*names[0], dest=f"{p.option}_start", type=int,
+        g.add_argument(*names[0], dest=f"{p.option}_start", type=float,
                        default=None, metavar="V",
                        help=f"first {p.title} [{p.unit}]")
-        g.add_argument(*names[1], dest=f"{p.option}_stop", type=int,
+        g.add_argument(*names[1], dest=f"{p.option}_stop", type=float,
                        default=None, metavar="V",
                        help=f"last {p.title} [{p.unit}], inclusive")
-        g.add_argument(*names[2], dest=f"{p.option}_step", type=int,
+        g.add_argument(*names[2], dest=f"{p.option}_step", type=float,
                        default=None, metavar="DV",
                        help=f"{p.title} increment [{p.unit}] (default: 1)")
 
@@ -134,10 +143,24 @@ def export_kwargs(args: argparse.Namespace) -> dict:
 
 
 def case_kwargs(args: argparse.Namespace) -> dict:
-    """:class:`CaseConfig` keyword arguments from parsed CLI arguments."""
+    """:class:`CaseConfig` keyword arguments from parsed CLI arguments.
+
+    Raises
+    ------
+    ValueError
+        If both ``--n-skip`` and ``--n-skip-cycles`` were given.
+    """
+    if args.n_skip is not None and args.n_skip_cycles is not None:
+        raise ValueError("--n-skip and --n-skip-cycles cannot both be "
+                         "given: skip either rows or whole motion cycles.")
+    skip = {}       # unset options leave the defaults of the config
+    if args.n_skip is not None:
+        skip["n_skip"] = args.n_skip
+    if args.n_skip_cycles is not None:
+        skip["n_skip_cycles"] = args.n_skip_cycles
     return {**parse_case(args.case), "data_dir": args.data_dir,
             "file_pattern": args.file_pattern,
-            "wind_speed": args.wind_speed, "n_skip": args.n_skip,
+            "wind_speed": args.wind_speed, **skip,
             "n_last": args.n_last, "f_forcing": args.f_forcing,
             "blade_file": args.blade_file, "frame": args.frame}
 
@@ -242,11 +265,15 @@ def run_over_sweep(args: argparse.Namespace,
         sweep = sweep_from_args(args)
     except ValueError as err:
         raise SystemExit(f"error: {err}") from None
+    try:
+        base = make_config(args)
+    except ValueError as err:       # e.g. --n-skip together with
+        raise SystemExit(f"error: {err}") from None     # --n-skip-cycles
     if sweep is None:
-        run(make_config(args), output_dir=args.output_dir)
+        run(base, output_dir=args.output_dir)
         return 0
 
-    spec, base = sweep.spec, make_config(args)
+    spec = sweep.spec
     log.info("%s sweep over %s", spec.title.capitalize(), list(sweep.values))
     done, missing, failed = [], [], []
     for value in sweep.values:
