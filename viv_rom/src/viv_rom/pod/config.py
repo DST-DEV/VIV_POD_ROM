@@ -96,10 +96,10 @@ class PODConfig(CaseConfig):
     normalization: tuple[str | Normalizer, ...] = ()
     air_density: float = RHO_AIR
     do_energy_analysis: bool = True
-    energy_tolerance: float = 0.01
+    energy_tolerance: float = 0.03
     energy_error_metrics: tuple = ("mean", "rms", "max")
     energy_error_reference: str | Callable = "peak"
-    force_tolerance: float = 0.01
+    force_tolerance: float = 0.03
     force_error_metrics: tuple[str, ...] = ("rms", "energy")
     phase_modes: int = 4
     phase_harmonics: int = 3

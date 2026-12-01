@@ -167,13 +167,28 @@ class PODResult:
 
 def modes_within_tolerance(curve: np.ndarray, tolerance: float
                            ) -> int | None:
-    """Smallest ``r`` with ``curve[r] <= tolerance`` (``None`` if never met).
+    """Smallest ``r`` after which the error *stays* within ``tolerance``.
+
+    That is the smallest ``r`` with ``curve[k] <= tolerance`` for **all**
+    ``k >= r`` up to the last mode analysed, not the first ``r`` at which
+    the curve dips below it: error curves of some metrics (e.g. the
+    span-integrated energy injection, where errors of opposite sign cancel)
+    are not monotonic and can touch the tolerance by chance with few modes
+    and leave it again. ``None`` if the last point of the curve is still
+    above the tolerance, i.e. the modes analysed never settle below it. A
+    ``nan`` counts as above the tolerance.
 
     ``curve[r]`` is an error after ``r`` modes (``curve[0]``: no mode), so the
     result is a number of modes. Shared by every "modes required" criterion.
     """
-    ok = np.flatnonzero(np.asarray(curve) <= tolerance)
-    return int(ok[0]) if ok.size else None
+    within = np.asarray(curve) <= tolerance        # nan <= x is False
+    if within.size == 0:
+        return None
+    above = np.flatnonzero(~within)
+    if above.size == 0:
+        return 0
+    n = int(above[-1]) + 1          # one past the last mode above tolerance
+    return n if n < within.size else None
 
 
 def build_field_matrix(Fx: np.ndarray, Fz: np.ndarray, mode: str, *,

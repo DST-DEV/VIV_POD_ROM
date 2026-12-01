@@ -16,8 +16,10 @@ distribution ``E(y)`` is reproduced:
     station error   e_j(r) = |E_rec_j(r) - E_j| / ref_j
     one number      m(r)   = aggregate_j( e_j(r) )     (mean, rms, max, ...)
 
-The number of modes required is the smallest ``r`` with ``m(r) <= tol``
-(``tol = 0.01`` for "99 % accuracy"). ``ref_j`` is the peak ``|E|`` over the
+The number of modes required is the smallest ``r`` after which ``m`` stays
+within ``tol`` for every larger ``r`` (``tol = 0.01`` for "99 % accuracy"; see
+:func:`~viv_rom.pod.core.modes_within_tolerance`: ``m(r)`` is not necessarily
+monotonic, so the first ``r`` with ``m(r) <= tol`` could be a chance dip). ``ref_j`` is the peak ``|E|`` over the
 span (``reference="peak"``, robust where ``E_j`` crosses zero) or the local
 ``|E_j|`` (``reference="local"``).
 
@@ -270,7 +272,8 @@ class EnergyInjection:
     curves : dict of {str: ndarray, shape (n_modes + 1,)}
         Error ``m(r)`` per metric (station-error aggregator or span metric).
     n_required : dict of {str: int or None}
-        Smallest ``r`` with ``m(r) <= tolerance`` (``None`` if never met).
+        Smallest ``r`` after which ``m(r) <= tolerance`` for all larger
+        ``r`` (``None`` if the last mode analysed is still above it).
     tolerance : float
     """
     y: np.ndarray

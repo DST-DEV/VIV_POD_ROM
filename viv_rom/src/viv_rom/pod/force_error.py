@@ -28,8 +28,9 @@ with the tolerance:
     fluctuation, ``||D' - D'_r||_F / ||D'||_F`` (``tolerance = 0.01``: 1 %
     rms error, i.e. 99.99 % of the energy).
 
-The number of modes required is the smallest ``r`` with ``error(r) <=
-tolerance``. Both the spaces and the metrics are plain strategies looked up
+The number of modes required is the smallest ``r`` after which ``error``
+stays ``<= tolerance`` for every larger ``r`` (the curves are not
+necessarily monotonic; see :func:`~viv_rom.pod.core.modes_within_tolerance`). Both the spaces and the metrics are plain strategies looked up
 by name (:func:`register_error_space`, :func:`register_force_metric`), and
 the analysis works for any orthonormal basis: the POD of a single simulation
 and the projection of a simulation onto a global basis alike.
@@ -128,8 +129,9 @@ class ForceError:
         ``curves[space][metric][r]``: error after ``r`` modes (``r = 0``: no
         mode, i.e. the mean field only).
     n_required : dict of {str: dict of {str: int or None}}
-        ``n_required[space][metric]``: smallest ``r`` with ``error(r) <=
-        tolerance`` (``None`` if the modes never reach it).
+        ``n_required[space][metric]``: smallest ``r`` after which
+        ``error <= tolerance`` for all larger ``r`` (``None`` if the last
+        mode analysed is still above it).
     tolerance : float
     """
     curves: dict[str, dict[str, np.ndarray]]

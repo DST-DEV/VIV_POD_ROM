@@ -446,8 +446,9 @@ Two further POD diagnostics run in `analyse` (both configurable on
   undone). This gives the energy injection of each mode, and per station
   `e_j(r) = |E_rec_j - E_j| / ref_j`, combined over the span by
   `mean`/`rms`/`max` (or any callable). The number of modes required is the
-  smallest `r` whose aggregated error is below `energy_tolerance` (0.01 =
-  99 %). `ref_j` is the peak `|E|` (`"peak"`, default) or local `|E_j|`.
+  smallest `r` after which the aggregated error stays below `energy_tolerance`
+  (0.01 = 99 %); the error curves are not always monotonic, so the first dip
+  below the tolerance does not count. `ref_j` is the peak `|E|` (`"peak"`, default) or local `|E_j|`.
   The span metric `total` judges the span-integrated energy injection
   instead, `|W_rec - W| / |W|` with `W = integral E(y) dy`
   (`--energy-metrics ... total`; not part of the default).
