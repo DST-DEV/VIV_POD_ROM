@@ -35,6 +35,15 @@ The initial transient of the `.1HY` files is dropped with `--n-skip ROWS`
 a cycle, one cycle being `1 / (f_forcing * dt)` rows). The two cannot be
 combined: giving both is an error.
 
+By default the loaded data are also cropped to a whole number of motion cycles
+(`--no-whole-cycles`, `CaseConfig.whole_cycles`), so that an incomplete cycle
+cannot bias the mean or the energy integrals: the incomplete cycle at the end
+is dropped (with `--n-last`, the last `n` rows are taken and the incomplete
+cycle at their start is dropped). This needs `--f-forcing` to match the
+simulation (a period that is not a whole number of rows is reported) and fails
+if less than one whole cycle is left. `viv gpod --no-whole-periods` also turns
+it off.
+
 Shortcuts `viv-pod`, `viv-spectral` and `viv-spod`, and `python -m viv_rom.pod` /
 `python -m viv_rom.spectral` / `python -m viv_rom.spod`, run a single method. Figures go to
 `results/<case>/u<speed>/<method>` unless `-o` is given.

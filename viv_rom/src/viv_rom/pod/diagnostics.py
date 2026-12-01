@@ -71,14 +71,13 @@ class PowerOptions:
     """Settings of the power cross-check (see
     :func:`~viv_rom.pod.power.power_correlation_check`).
 
-    ``n_skip`` and ``n_last`` trim the solver ``*.1work`` file like the force
-    file. With ``n_skip_cycles`` (instead of ``n_skip``) the force file was
-    trimmed by whole motion cycles, and the ``*.1work`` file is trimmed by
-    the same number of rows (``ForceFieldFile.n_skipped``).
+    The solver ``*.1work`` file is trimmed to the rows of the force file
+    (``ForceFieldFile.n_skipped``, which also accounts for ``n_skip_cycles``
+    and the crop to whole cycles). ``n_skip`` and ``n_last`` are only used
+    for a force file that does not know its rows (``n_skipped`` is ``None``).
     """
     n_skip: int = 0
     n_last: int | None = None
-    n_skip_cycles: int | None = None
 
 
 @dataclass(frozen=True)
@@ -206,13 +205,14 @@ def power_check_of(case: Snapshots, pod: PODResult,
     next to the force file, if there is one."""
     cfg = case.config
     data = case.force_file.data
+    rows_known = case.force_file.n_skipped      # None: use the options
     return power_correlation_check(
         y=case.y, t=case.t, Fx=data.Fx, Fz=data.Fz, pod=pod,
         reconstruct=reconstruct, field_info=case.field_info,
         motion=cfg.motion, amplitude=cfg.effective_motion_amplitude,
         omega=2 * np.pi * cfg.f_forcing, n_modes=n_modes,
         work_file=case.force_file.source_file.with_suffix(".1work"),
-        n_skip=(options.n_skip if options.n_skip_cycles is None
-                else case.force_file.n_skipped),
+        n_skip=(options.n_skip if rows_known is None else rows_known),
         n_last=options.n_last,
+        n_rows=None if rows_known is None else len(case.t),
         section_velocity=case.section_velocity())

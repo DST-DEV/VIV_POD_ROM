@@ -157,6 +157,8 @@ class GlobalPODConfig:
         """Config of the single simulation at ``parameter = value``."""
         value = canonical_value(value)
         changes = {self.parameter: value}
+        if not self.whole_periods and self.n_periods is None:
+            changes["whole_cycles"] = False     # no cropping at all
         if value in self.n_skip_overrides:
             changes["n_skip"] = self.n_skip_overrides[value]
             changes["n_skip_cycles"] = None     # the override is in rows

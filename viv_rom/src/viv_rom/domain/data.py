@@ -27,9 +27,16 @@ class ForceFieldFile:
     inclination: float = field(doc="Inclination angle of the blade [deg]")
     wind_speed: float = field(doc="Mean wind speed [m/s]")
     data: ForceFieldData = field(repr=False, compare=True)
-    n_skipped: int = field(default=0, doc="Rows dropped from the start of "
-                           "the file (``n_skip``, or ``n_skip_cycles`` "
-                           "converted to rows).")
+    n_skipped: int | None = field(
+        default=None, doc="Index in the file of the first row kept, i.e. "
+        "the rows dropped from its start (initial transient, and any "
+        "rows trimmed by ``n_last`` or the whole-cycle crop). The kept rows "
+        "are ``n_skipped`` ... ``n_skipped + len(t) - 1`` of the file, which "
+        "is how the solver ``*.1work`` file is aligned with them. ``None``: "
+        "not known (data that did not come from a file).")
+    n_cropped: int = field(
+        default=0, doc="Rows dropped to get whole motion cycles (the "
+        "incomplete cycle at the end, and, with ``n_last``, at the start).")
 
 
 class ForceFileView:

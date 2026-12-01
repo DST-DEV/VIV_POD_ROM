@@ -57,6 +57,13 @@ def add_case_arguments(parser: argparse.ArgumentParser,
                              "with --n-skip")
     parser.add_argument("--n-last", type=int, default=d.n_last,
                         help="rows to keep after --n-skip (default: all)")
+    parser.add_argument("--no-whole-cycles", action="store_true",
+                        default=not d.whole_cycles,
+                        help="keep the rows as they are: by default the "
+                             "data are cropped to a whole number of motion "
+                             "cycles (the incomplete one at the end is "
+                             "dropped; needs --f-forcing to match the "
+                             "simulation)")
     parser.add_argument("--f-forcing", type=float, default=d.f_forcing,
                         help="excitation frequency [Hz] "
                              "(default: %(default)s)")
@@ -162,6 +169,7 @@ def case_kwargs(args: argparse.Namespace) -> dict:
             "file_pattern": args.file_pattern,
             "wind_speed": args.wind_speed, **skip,
             "n_last": args.n_last, "f_forcing": args.f_forcing,
+            "whole_cycles": not args.no_whole_cycles,
             "blade_file": args.blade_file, "frame": args.frame}
 
 

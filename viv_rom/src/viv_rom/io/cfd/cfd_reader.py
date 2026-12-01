@@ -34,24 +34,22 @@ logger = logging.getLogger(__name__)
 _SAMPLES_PER_CYCLE_RTOL = 1e-3
 
 
-def rows_for_cycles(t: np.ndarray, n_cycles: int, f_forcing: float) -> int:
-    """Number of rows that make up ``n_cycles`` motion cycles.
+def rows_per_cycle(t: np.ndarray, f_forcing: float) -> float:
+    """Number of rows of one motion cycle, ``1 / (f_forcing * dt)``.
 
     Parameters
     ----------
     t : ndarray
         Time column of the whole file [s]; its mean step gives the sampling
         interval (robust against the round-off of the file).
-    n_cycles : int
-        Number of full motion cycles.
     f_forcing : float
         Motion (forcing) frequency [Hz].
 
     Notes
     -----
     A forcing period that is not a whole number of rows (within
-    ``_SAMPLES_PER_CYCLE_RTOL``) is reported and the result rounded to the
-    nearest row.
+    ``_SAMPLES_PER_CYCLE_RTOL``) is reported: counts of cycles are then
+    approximate (rounded to the nearest row). Check ``f_forcing``.
     """
     if len(t) < 2:
         raise ValueError("At least two rows are needed to convert motion "
@@ -60,12 +58,24 @@ def rows_for_cycles(t: np.ndarray, n_cycles: int, f_forcing: float) -> int:
     per_cycle = 1.0 / (f_forcing * dt)
     if abs(per_cycle - round(per_cycle)) <= _SAMPLES_PER_CYCLE_RTOL * \
             per_cycle:
-        per_cycle = float(round(per_cycle))
-    else:
-        logger.warning("  forcing period is %.3f rows (not an integer); "
-                       "skipping %d cycle(s) is approximate.", per_cycle,
-                       n_cycles)
-    return int(round(n_cycles * per_cycle))
+        return float(round(per_cycle))
+    logger.warning("  forcing period is %.3f rows (not an integer); skipping "
+                   "or cropping to whole motion cycles is approximate "
+                   "(f_forcing = %g Hz, dt = %.6g s).", per_cycle,
+                   f_forcing, dt)
+    return per_cycle
+
+
+def rows_for_cycles(t: np.ndarray, n_cycles: int, f_forcing: float) -> int:
+    """Number of rows that make up ``n_cycles`` motion cycles (see
+    :func:`rows_per_cycle`)."""
+    return int(round(n_cycles * rows_per_cycle(t, f_forcing)))
+
+
+def whole_cycle_rows(n_rows: int, per_cycle: float) -> int:
+    """Rows of the whole motion cycles that fit in ``n_rows`` rows."""
+    n_cycles = int(np.floor(n_rows / per_cycle + 1e-9))
+    return int(np.floor(n_cycles * per_cycle + 1e-9))
 
 
 def available_file_patterns():
@@ -123,7 +133,8 @@ class HyReader:
                              y_root: None | float = None,
                              y_tip: None | float = None,
                              n_skip_cycles: None | int = None,
-                             f_forcing: None | float = None
+                             f_forcing: None | float = None,
+                             whole_cycles: bool = False
                              ) -> ForceFieldFile:
         """Retrieve a force field file given a simulation parameter set.
 
@@ -156,7 +167,10 @@ class HyReader:
             Default is None.
         f_forcing : None | float, optional
             Motion (forcing) frequency [Hz], to convert ``n_skip_cycles``
-            into rows.
+            and to crop to whole cycles into rows.
+        whole_cycles : bool, optional
+            Crop the data to a whole number of motion cycles (see
+            :meth:`read_hy`). Needs ``f_forcing``. Default is False.
 
         Returns
         -------
@@ -167,9 +181,10 @@ class HyReader:
             associated :class:`ForceFieldData`.
         """
         file_path = self.path_for(amplitude, pitch, inclination, wind_speed)
-        data, n_skipped = self._read_hy(
+        data, n_skipped, n_cropped = self._read_hy(
             path=file_path, n_skip=n_skip, n_last=n_last, y_root=y_root,
-            y_tip=y_tip, n_skip_cycles=n_skip_cycles, f_forcing=f_forcing)
+            y_tip=y_tip, n_skip_cycles=n_skip_cycles, f_forcing=f_forcing,
+            whole_cycles=whole_cycles)
 
         return ForceFieldFile(
             source_file=file_path,
@@ -178,7 +193,8 @@ class HyReader:
             inclination=inclination,
             wind_speed=wind_speed,
             data=data,
-            n_skipped=n_skipped
+            n_skipped=n_skipped,
+            n_cropped=n_cropped
         )
 
     @staticmethod
@@ -186,7 +202,8 @@ class HyReader:
                 y_root: None | float = None,
                 y_tip: None | float = None,
                 n_skip_cycles: None | int = None,
-                f_forcing: None | float = None
+                f_forcing: None | float = None,
+                whole_cycles: bool = False
                 ) -> ForceFieldData:
         """Load a ``.1HY`` sectional-force file.
 
@@ -223,7 +240,17 @@ class HyReader:
             One cycle is ``1 / (f_forcing * dt)`` rows. Cannot be combined
             with ``n_skip``. Default is None.
         f_forcing : None | float, optional
-            Motion (forcing) frequency [Hz]; required with ``n_skip_cycles``.
+            Motion (forcing) frequency [Hz]; required with ``n_skip_cycles``
+            and ``whole_cycles``.
+        whole_cycles : bool, optional
+            Crop the data to a whole number of motion cycles, so that no
+            incomplete cycle biases the mean or the energy integrals. After
+            the rows skipped, the incomplete cycle at the end is dropped
+            (the retained data then start at the beginning of a cycle if the
+            skipped rows end on one). With ``n_last``, the last ``n_last``
+            rows are taken from that and the incomplete cycle at their start
+            is dropped, so the data still end at the end of a cycle. Default
+            is False.
 
         Returns
         -------
@@ -238,19 +265,23 @@ class HyReader:
         ValueError
             If both ``n_skip`` and ``n_skip_cycles`` are given, if
             ``n_skip_cycles`` is negative or comes without ``f_forcing``, or
-            if it skips the whole file.
+            if it skips the whole file; if ``whole_cycles`` comes without
+            ``f_forcing`` or fewer than one whole cycle is left.
         """
         return HyReader._read_hy(
             path, n_skip=n_skip, n_last=n_last, y_root=y_root, y_tip=y_tip,
-            n_skip_cycles=n_skip_cycles, f_forcing=f_forcing)[0]
+            n_skip_cycles=n_skip_cycles, f_forcing=f_forcing,
+            whole_cycles=whole_cycles)[0]
 
     @staticmethod
     def _read_hy(path: Path, n_skip: int = 0, n_last: None | int = None,
                  y_root: None | float = None, y_tip: None | float = None,
                  n_skip_cycles: None | int = None,
-                 f_forcing: None | float = None
-                 ) -> tuple[ForceFieldData, int]:
-        """:meth:`read_hy`, also returning the number of rows skipped."""
+                 f_forcing: None | float = None,
+                 whole_cycles: bool = False
+                 ) -> tuple[ForceFieldData, int, int]:
+        """:meth:`read_hy`, also returning the index of the first row kept
+        and the number of rows cropped to get whole cycles."""
         if not path.suffix == ".1HY":
             raise ValueError("Invalid file type. Expected a .HY file, not "
                              f"'{path.suffix}'.")
@@ -262,22 +293,52 @@ class HyReader:
             if n_skip_cycles < 0:
                 raise ValueError("n_skip_cycles must be >= 0, got "
                                  f"{n_skip_cycles}.")
+        if n_skip_cycles is not None or whole_cycles:
+            what = "n_skip_cycles" if n_skip_cycles is not None \
+                else "whole_cycles"
             if f_forcing is None or f_forcing <= 0:
-                raise ValueError("n_skip_cycles needs the forcing frequency "
+                raise ValueError(f"{what} needs the forcing frequency "
                                  "f_forcing [Hz] (> 0).")
 
         data = np.loadtxt(path, comments="#")
+        n_total = len(data)
+        per_cycle = rows_per_cycle(data[:, 1], f_forcing) \
+            if n_skip_cycles is not None or whole_cycles else None
         if n_skip_cycles is not None:
-            n_skip = rows_for_cycles(data[:, 1], n_skip_cycles, f_forcing)
-            if n_skip >= len(data):
+            n_skip = int(round(n_skip_cycles * per_cycle))
+            if n_skip >= n_total:
                 raise ValueError(
                     f"Skipping {n_skip_cycles} motion cycle(s) ({n_skip} "
                     f"rows) leaves nothing of {path.name} "
-                    f"({len(data)} rows).")
-        if n_skip:
-            data = data[n_skip:]
+                    f"({n_total} rows).")
+
+        # The retained rows are rows[start:stop] of the file: first the
+        # rows skipped, then the last n_last of them, as without cropping;
+        # ``n_uncropped`` is what that would keep.
+        start, stop = int(n_skip), n_total
         if n_last:
-            data = data[-n_last:]
+            start = max(start, stop - n_last)
+        n_uncropped = stop - start
+        if whole_cycles:
+            start, stop = int(n_skip), n_total
+            stop = start + whole_cycle_rows(stop - start, per_cycle)
+            if stop == start:
+                raise ValueError(
+                    f"{path.name} has less than one whole motion cycle "
+                    f"({per_cycle:.1f} rows) after skipping {start} of its "
+                    f"{n_total} rows; cannot crop to whole cycles (use "
+                    "whole_cycles=False to keep the data as they are).")
+            if n_last:
+                start = max(start, stop - n_last)
+                kept = whole_cycle_rows(stop - start, per_cycle)
+                if kept == 0:
+                    raise ValueError(
+                        f"n_last = {n_last} rows is less than one motion "
+                        f"cycle ({per_cycle:.1f} rows); cannot crop to whole "
+                        "cycles (use whole_cycles=False).")
+                start = stop - kept
+        n_cropped = n_uncropped - (stop - start)
+        data = data[start:stop]
 
         n_sections = (data.shape[1] - 2) // 4
         j = np.arange(n_sections)
@@ -299,4 +360,5 @@ class HyReader:
             Fx = Fx[:, y_mask]
             Fz = Fz[:, y_mask]
 
-        return ForceFieldData(y=y, t=t, Fx=Fx.T, Fz=Fz.T), int(n_skip)
+        return (ForceFieldData(y=y, t=t, Fx=Fx.T, Fz=Fz.T), int(start),
+                int(n_cropped))

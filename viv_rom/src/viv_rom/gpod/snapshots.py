@@ -103,7 +103,9 @@ def crop_to_last(force_file: ForceFieldFile, n_keep: int) -> ForceFieldFile:
         source_file=force_file.source_file, amplitude=force_file.amplitude,
         pitch=force_file.pitch, inclination=force_file.inclination,
         wind_speed=force_file.wind_speed, data=data,
-        n_skipped=force_file.n_skipped)
+        n_skipped=None if force_file.n_skipped is None
+        else force_file.n_skipped + len(d.t) - n_keep,
+        n_cropped=force_file.n_cropped)
 
 
 def snapshots_from_force_file(force_file: ForceFieldFile, config: PODConfig,
@@ -121,7 +123,7 @@ def snapshots_from_force_file(force_file: ForceFieldFile, config: PODConfig,
     if whole_periods or n_periods is not None:
         n_t = len(t)
         n_keep = whole_period_length(n_t, dt, config.f_forcing, n_periods)
-        n_cropped = n_t - n_keep
+        n_cropped = n_t - n_keep + force_file.n_cropped
         force_file = crop_to_last(force_file, n_keep)
 
     base = build_snapshots(force_file, config)

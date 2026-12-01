@@ -54,6 +54,16 @@ class CaseConfig:
         cycle). One cycle is ``1 / (f_forcing * dt)`` rows. ``None`` (the
         default) skips no cycles. Giving both this and a non-zero ``n_skip``
         raises a ``ValueError``.
+    whole_cycles : bool
+        Crop the loaded data to a whole number of motion cycles (default),
+        so that an incomplete cycle cannot bias the mean or the energy
+        integrals: after ``n_skip`` / ``n_skip_cycles``, the incomplete
+        cycle at the end is dropped; with ``n_last``, the last ``n_last``
+        rows are taken from that and the incomplete cycle at their start is
+        dropped. One cycle is ``1 / (f_forcing * dt)`` rows, so ``f_forcing``
+        has to match the simulation (a period that is not a whole number of
+        rows is reported). Fails if less than one whole cycle is left;
+        ``False`` keeps the rows as they are.
     y_root : float or None
         Blade root diameter [m]. Only spanwise stations with y larger or equal
         than this value are considered. If None, consider all spanwise
@@ -101,6 +111,7 @@ class CaseConfig:
     n_skip: int = 0
     n_last: int | None = None
     n_skip_cycles: int | None = None
+    whole_cycles: bool = True
     y_root: float | None = 2.8
     y_tip: float | None = 98.9
     f_forcing: float = 0.67

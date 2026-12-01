@@ -65,8 +65,8 @@ class PowerCheck:
 
 
 def read_work_power(work_file: Path | None, dt: float, n_skip: int = 0,
-                    n_last: int | None = None, n_expected: int | None = None
-                    ) -> float | None:
+                    n_last: int | None = None, n_expected: int | None = None,
+                    n_rows: int | None = None) -> float | None:
     """Mean power [W] from a solver ``*.1work`` file (the only file I/O of
     the power check).
 
@@ -78,6 +78,9 @@ def read_work_power(work_file: Path | None, dt: float, n_skip: int = 0,
         Sampling interval of the force time series [s].
     n_skip, n_last : int
         Rows dropped at the start / kept after that, as for the force file.
+    n_rows : int, optional
+        Keep exactly the ``n_rows`` rows from ``n_skip`` on (the window of
+        the force file, e.g. cropped to whole cycles); ``n_last`` is ignored.
     n_expected : int, optional
         Rows the trimmed file should have (the length of the force time
         series); a mismatch is only reported.
@@ -87,10 +90,13 @@ def read_work_power(work_file: Path | None, dt: float, n_skip: int = 0,
                     "against solver output)")
         return None
     wk = np.loadtxt(work_file, comments="#")
-    if n_skip:
-        wk = wk[n_skip:]
-    if n_last:
-        wk = wk[-n_last:]
+    if n_rows is not None:
+        wk = wk[n_skip:n_skip + n_rows]
+    else:
+        if n_skip:
+            wk = wk[n_skip:]
+        if n_last:
+            wk = wk[-n_last:]
     if n_expected is not None and len(wk) != n_expected:
         logger.info("Warning: Selected settings for *.1work file result "
                     "in dimension mismatch compared to force time series")
@@ -107,6 +113,7 @@ def power_correlation_check(y: np.ndarray, t: np.ndarray,
                             r_values: Iterable[int] = (1, 2, 4),
                             work_file: Path | None = None,
                             n_skip: int = 0, n_last: None | int = None,
+                            n_rows: None | int = None,
                             section_velocity: tuple[np.ndarray, np.ndarray]
                             | None = None,
                             ) -> PowerCheck:
@@ -154,6 +161,9 @@ def power_correlation_check(y: np.ndarray, t: np.ndarray,
     n_last : None | int, optional
         Number or rows to keep after n_skip when reading the work file.
         If None, keep all rows. Default is None.
+    n_rows : None | int, optional
+        Keep exactly this many rows of the work file from ``n_skip`` on, the
+        window of the force time series (``n_last`` is then ignored).
     section_velocity : (ndarray, ndarray), optional
         The prescribed velocity in the components of the frame ``reconstruct``
         and ``field_info`` are expressed in, each of shape ``(len(y),
@@ -172,7 +182,7 @@ def power_correlation_check(y: np.ndarray, t: np.ndarray,
 
     mean_power_work = read_work_power(work_file, dt=t[1] - t[0],
                                       n_skip=n_skip, n_last=n_last,
-                                      n_expected=len(P_total))
+                                      n_expected=len(P_total), n_rows=n_rows)
 
     n_corr = min(n_modes, pod.time_coeff.shape[0])
     correlations = np.array([np.corrcoef(P_total, pod.time_coeff[k, :])[0, 1]
