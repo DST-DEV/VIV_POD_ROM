@@ -14,16 +14,16 @@ from viv_rom.loading import case_file_path
 from viv_rom.parameters import sweep_parameter
 from viv_rom.pod.config import PODConfig
 
-#: Values that are tried for each swept parameter (whole numbers, as the
-#: values of a sweep have to be integers).
+#: Values that are tried for each swept parameter (whole numbers; pass
+#: ``candidates`` to look for fractional ones such as 77.5).
 DEFAULT_CANDIDATES = {"wind_speed": range(1, 61),
                       "pitch": range(0, 181),
                       "inclination": range(0, 181)}
 
 
 def discover_values(base: PODConfig, parameter: str,
-                    candidates: Iterable[int] | None = None
-                    ) -> tuple[int, ...]:
+                    candidates: Iterable[int | float] | None = None
+                    ) -> tuple[int | float, ...]:
     """Values of ``parameter`` for which a data file exists.
 
     Parameters
@@ -33,12 +33,12 @@ def discover_values(base: PODConfig, parameter: str,
         ``parameter`` is ignored.
     parameter : {"wind_speed", "pitch", "inclination"}
         The swept parameter.
-    candidates : iterable of int, optional
+    candidates : iterable of int or float, optional
         Values to try (default: :data:`DEFAULT_CANDIDATES`).
 
     Returns
     -------
-    tuple of int
+    tuple of int or float
         The values that were found, ascending.
 
     Raises

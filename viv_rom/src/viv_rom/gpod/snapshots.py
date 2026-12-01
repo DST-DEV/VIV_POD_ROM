@@ -26,6 +26,7 @@ import numpy as np
 from viv_rom.domain.data import ForceFieldData, ForceFieldFile
 from viv_rom.gpod.config import GlobalPODConfig
 from viv_rom.loading import load_case
+from viv_rom.parameters import canonical_value
 from viv_rom.pod.config import PODConfig
 from viv_rom.pod.snapshots import CaseLoader, Snapshots, build_snapshots
 
@@ -43,7 +44,7 @@ class CaseSnapshots(Snapshots):
 
     Attributes
     ----------
-    value : int
+    value : int or float
         Value of the sweep parameter.
     dt : float
         Sampling interval [s].
@@ -56,7 +57,7 @@ class CaseSnapshots(Snapshots):
     ``force_file`` is cropped like ``field``; see :class:`Snapshots` for the
     other attributes and the properties.
     """
-    value: int
+    value: int | float
     dt: float
     n_periods: float
     n_cropped: int
@@ -106,7 +107,7 @@ def crop_to_last(force_file: ForceFieldFile, n_keep: int) -> ForceFieldFile:
 
 
 def snapshots_from_force_file(force_file: ForceFieldFile, config: PODConfig,
-                              value: int, *, whole_periods: bool = True,
+                              value: int | float, *, whole_periods: bool = True,
                               n_periods: int | None = None) -> CaseSnapshots:
     """Prepare a loaded force field for pooling (no I/O).
 
@@ -128,7 +129,7 @@ def snapshots_from_force_file(force_file: ForceFieldFile, config: PODConfig,
     return CaseSnapshots(
         config=config, force_file=base.force_file, field=base.field,
         field_info=base.field_info, scaling=base.scaling, frame=base.frame,
-        value=int(value),
+        value=canonical_value(value),
         dt=dt, n_periods=(data.t[-1] - data.t[0] + dt) * config.f_forcing,
         n_cropped=n_cropped)
 
@@ -155,7 +156,7 @@ def check_compatible(cases: list[CaseSnapshots]) -> None:
 
 
 def load_snapshots(config: GlobalPODConfig, loader: CaseLoader = load_case
-                   ) -> tuple[list[CaseSnapshots], list[int]]:
+                   ) -> tuple[list[CaseSnapshots], list[int | float]]:
     """Load all simulations of a global POD.
 
     Parameters
@@ -169,12 +170,12 @@ def load_snapshots(config: GlobalPODConfig, loader: CaseLoader = load_case
     -------
     cases : list of CaseSnapshots
         In ascending order of the sweep parameter.
-    missing : list of int
+    missing : list of int or float
         Values skipped because their file does not exist (empty unless
         ``config.skip_missing``).
     """
     cases: list[CaseSnapshots] = []
-    missing: list[int] = []
+    missing: list[int | float] = []
     for value in config.values:
         case_config = config.case_config(value)
         try:

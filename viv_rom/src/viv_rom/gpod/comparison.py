@@ -340,7 +340,7 @@ class OwnershipSummary:
     ----------
     share : ndarray, shape (n_cases, n_modes)
         Ownership of the leading modes (columns sum to one).
-    owner : ndarray of int, shape (n_modes,)
+    owner : ndarray, shape (n_modes,)
         Sweep value of the simulation with the largest share.
     owner_share : ndarray, shape (n_modes,)
         That share.

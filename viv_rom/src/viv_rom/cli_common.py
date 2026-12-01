@@ -13,8 +13,8 @@ from typing import Callable, Sequence
 from viv_rom.config import CaseConfig, parse_case
 from viv_rom.domain.frames import available_frames
 from viv_rom.io.cfd.cfd_reader import available_file_patterns
-from viv_rom.parameters import (SWEEP_PARAMETERS, Sweep, sweep_parameter,
-                                value_range)
+from viv_rom.parameters import (SWEEP_PARAMETERS, Sweep, number,
+                                sweep_parameter, value_range)
 
 
 def add_case_arguments(parser: argparse.ArgumentParser,
@@ -37,7 +37,7 @@ def add_case_arguments(parser: argparse.ArgumentParser,
     parser.add_argument("--case", default=d.case,
                         help="amplitude/pitch/inclination code "
                              "(default: %(default)s)")
-    parser.add_argument("-u", "--wind-speed", type=int, default=d.wind_speed,
+    parser.add_argument("-u", "--wind-speed", type=number, default=d.wind_speed,
                         help="wind speed [m/s] (default: %(default)s)")
     parser.add_argument("-fp", "--file-pattern", type=str,
                         choices=available_file_patterns(),
@@ -101,10 +101,10 @@ def add_sweep_arguments(parser: argparse.ArgumentParser) -> None:
     g.add_argument("--parameter", choices=SWEEP_PARAMETERS, default=None,
                    help="the swept parameter. Inferred from the range given. "
                         "Needed with --values (default there: wind_speed)")
-    g.add_argument("--values", type=int, nargs="+", default=None,
+    g.add_argument("--values", type=number, nargs="+", default=None,
                    metavar="V",
-                   help="values of the swept parameter (use instead of a "
-                        "range)")
+                   help="values of the swept parameter, whole or fractional "
+                        "(e.g. 75 77.5 80; use instead of a range)")
     for p in (sweep_parameter(name) for name in SWEEP_PARAMETERS):
         names = [f"--{p.option}-{k}" for k in ("start", "stop", "step")]
         if p.name == "inclination":     # --incl-start or --inclination-start
@@ -112,13 +112,13 @@ def add_sweep_arguments(parser: argparse.ArgumentParser) -> None:
                      for n in names]
         else:
             names = [[n] for n in names]
-        g.add_argument(*names[0], dest=f"{p.option}_start", type=float,
+        g.add_argument(*names[0], dest=f"{p.option}_start", type=number,
                        default=None, metavar="V",
                        help=f"first {p.title} [{p.unit}]")
-        g.add_argument(*names[1], dest=f"{p.option}_stop", type=float,
+        g.add_argument(*names[1], dest=f"{p.option}_stop", type=number,
                        default=None, metavar="V",
                        help=f"last {p.title} [{p.unit}], inclusive")
-        g.add_argument(*names[2], dest=f"{p.option}_step", type=float,
+        g.add_argument(*names[2], dest=f"{p.option}_step", type=number,
                        default=None, metavar="DV",
                        help=f"{p.title} increment [{p.unit}] (default: 1)")
 

@@ -136,7 +136,7 @@ def plot_mode_share(result: GlobalPODResult, n_show: int = 10) -> Figure:
                    cmap="inferno", vmin=0, vmax=100)
     ax.set_xticks(range(n), [str(k + 1) for k in range(n)])
     ax.set_yticks(range(len(result.values)),
-                  [str(v) for v in result.values])
+                  [f"{v:g}" for v in result.values])
     ax.set_xlabel("Global mode")
     ax.set_ylabel(parameter_label(result.parameter))
     ax.set_title("Share of each simulation's fluctuation energy [%]",

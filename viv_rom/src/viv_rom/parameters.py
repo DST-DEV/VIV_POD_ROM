@@ -12,7 +12,12 @@ It depends on nothing else of the package, so every layer may import it.
 """
 from __future__ import annotations
 
+import argparse
+import math
 from dataclasses import dataclass
+from typing import Iterable
+
+import numpy as np
 
 
 @dataclass(frozen=True)
@@ -91,16 +96,66 @@ def parameter_label(parameter: str) -> str:
     return PARAMETER_LABELS.get(parameter, parameter)
 
 
-def value_range(parameter: str, start: int, stop: int, step: int = 1
-                ) -> list[int]:
-    """Inclusive range ``start, start+step, ... <= stop`` (``step > 0``)."""
+#: Decimals kept when a parameter value is canonicalised (absorbs the
+#: round-off of ``start + i * step``).
+_VALUE_DECIMALS = 9
+
+
+def canonical_value(value: float) -> int | float:
+    """A sweep value as ``int`` if it is a whole number, else as ``float``.
+
+    Whole numbers stay integers (``85.0`` -> ``85``), fractional ones
+    (``77.5``) are rounded to ``_VALUE_DECIMALS`` decimals, which removes the
+    round-off of arithmetic such as ``75 + 5 * 0.5``.
+
+    Raises
+    ------
+    ValueError
+        If ``value`` is not a finite number.
+    """
+    if isinstance(value, (int, np.integer)):
+        return int(value)
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError(f"Parameter values must be finite, got {value!r}.")
+    number = round(number, _VALUE_DECIMALS)
+    return int(number) if number.is_integer() else number
+
+
+def values_array(values: Iterable[float]) -> np.ndarray:
+    """Array of sweep values: integer dtype if all are whole numbers (as
+    before), float otherwise."""
+    canonical = [canonical_value(v) for v in values]
+    if all(isinstance(v, int) for v in canonical):
+        return np.array(canonical, dtype=int)
+    return np.array(canonical, dtype=float)
+
+
+def number(text: str) -> int | float:
+    """Command-line type of a parameter value: ``"10"`` -> 10, ``"77.5"`` ->
+    77.5."""
+    try:
+        return canonical_value(float(text))
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"invalid number: {text!r}") from None
+
+
+def value_range(parameter: str, start: float, stop: float, step: float = 1
+                ) -> list[int | float]:
+    """Inclusive range ``start, start+step, ... <= stop`` (``step > 0``).
+
+    The values may be fractional (``75, 77.5, 80`` for step 2.5); whole
+    numbers are returned as ``int`` (see :func:`canonical_value`).
+    """
     title = sweep_parameter(parameter).title
     if step <= 0:
         raise ValueError(f"The {title} step must be positive, got {step}.")
     if stop < start:
         raise ValueError(f"The {title} stop ({stop}) is below the start "
                          f"({start}).")
-    return list(range(start, stop + 1, step))
+    n = int(math.floor((stop - start) / step + 1e-9)) + 1
+    return [canonical_value(start + i * step) for i in range(n)]
 
 
 @dataclass(frozen=True)
@@ -110,11 +165,12 @@ class Sweep:
     All other parameters stay at the value of the case they are applied to.
     """
     parameter: str
-    values: tuple[int, ...]
+    values: tuple[int | float, ...]
 
     def __post_init__(self):
         sweep_parameter(self.parameter)
-        object.__setattr__(self, "values", tuple(self.values))
+        object.__setattr__(self, "values",
+                           tuple(canonical_value(v) for v in self.values))
         if not self.values:
             raise ValueError(f"No {self.spec.title} values to sweep over.")
 

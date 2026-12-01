@@ -34,9 +34,9 @@ class CaseConfig:
     ----------
     data_dir : Path
         Folder containing the ``.1HY`` (and optionally ``.1work``) files.
-    amplitude, pitch, inclination : int
+    amplitude, pitch, inclination : int or float
         Case parameters, as encoded in the file name (``a01_p85_i50`` ->
-        1, 85, 50).
+        1, 85, 50; fractional values such as 77.5 are fine).
     wind_speed : int | float
         Free-stream wind speed [m/s] to analyse.
     file_pattern : str
@@ -93,9 +93,9 @@ class CaseConfig:
         refuses the others.
     """
     data_dir: Path = Path("./data/p85i50_a1p00_usweep")
-    amplitude: int = 1
-    pitch: int = 85
-    inclination: int = 50
+    amplitude: int | float = 1
+    pitch: int | float = 85
+    inclination: int | float = 50
     wind_speed: int | float = 10.0
     file_pattern: str = "piau"
     n_skip: int = 0

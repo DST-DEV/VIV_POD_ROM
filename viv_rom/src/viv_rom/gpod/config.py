@@ -7,7 +7,7 @@ from pathlib import Path
 
 from viv_rom.gpod.pooling import available_centerings, available_weightings
 from viv_rom.parameters import (PARAMETER_LABELS, SWEEP_PARAMETERS,  # noqa: F401
-                                parameter_label)
+                                canonical_value, parameter_label)
 from viv_rom.pod.config import PODConfig
 from viv_rom.pod.energy_injection import resolve_metrics
 
@@ -101,12 +101,12 @@ class GlobalPODConfig:
     """
     base: PODConfig = field(default_factory=PODConfig)
     parameter: str = "wind_speed"
-    values: tuple[int, ...] = ()
+    values: tuple[int | float, ...] = ()
     centering: str = "case"
     weighting: str = "time_average"
     whole_periods: bool = True
     n_periods: int | None = None
-    n_skip_overrides: dict[int, int] = field(default_factory=dict)
+    n_skip_overrides: dict[int | float, int] = field(default_factory=dict)
     skip_missing: bool = True
     n_modes_keep: int | None = None
     compute_local: bool = True
@@ -124,14 +124,7 @@ class GlobalPODConfig:
         if self.weighting not in available_weightings():
             raise ValueError(f"Unknown weighting {self.weighting!r} "
                              f"(use one of {available_weightings()}).")
-        values = []
-        for v in self.values:
-            if int(v) != v:
-                raise ValueError(f"{self.parameter} values must be integers "
-                                 "(they are part of the file name), "
-                                 f"got {v!r}.")
-            values.append(int(v))
-        self.values = tuple(sorted(set(values)))
+        self.values = tuple(sorted({canonical_value(v) for v in self.values}))
         if len(self.values) < 2:
             raise ValueError("A global POD needs at least two distinct "
                              f"{self.parameter} values, got {self.values}.")
@@ -143,7 +136,7 @@ class GlobalPODConfig:
             raise ValueError("angle_modes must be >= 1.")
         if self.energy_max_modes is not None and self.energy_max_modes < 1:
             raise ValueError("energy_max_modes must be >= 1.")
-        self.n_skip_overrides = {int(k): int(v)
+        self.n_skip_overrides = {canonical_value(k): int(v)
                                  for k, v in self.n_skip_overrides.items()}
         self.energy_comparison_metrics = tuple(self.energy_comparison_metrics)
         if self.energy_comparison_metrics:   # fail early on unknown names
@@ -160,11 +153,12 @@ class GlobalPODConfig:
         """Force errors that are analysed (``base.force_error_metrics``)."""
         return self.base.force_error_metrics
 
-    def case_config(self, value: int) -> PODConfig:
+    def case_config(self, value: int | float) -> PODConfig:
         """Config of the single simulation at ``parameter = value``."""
-        changes = {self.parameter: int(value)}
-        if int(value) in self.n_skip_overrides:
-            changes["n_skip"] = self.n_skip_overrides[int(value)]
+        value = canonical_value(value)
+        changes = {self.parameter: value}
+        if value in self.n_skip_overrides:
+            changes["n_skip"] = self.n_skip_overrides[value]
             changes["n_skip_cycles"] = None     # the override is in rows
         return dataclasses.replace(self.base, **changes)
 

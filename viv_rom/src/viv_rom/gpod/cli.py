@@ -18,6 +18,7 @@ from viv_rom.cli_common import (export_kwargs, setup_runtime,
                                 sweep_from_args)
 from viv_rom.gpod.config import GlobalPODConfig
 from viv_rom.gpod.pooling import available_centerings, available_weightings
+from viv_rom.parameters import canonical_value
 from viv_rom.pod import cli as pod_cli
 from viv_rom.pod.energy_injection import available_metrics
 
@@ -50,7 +51,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     g.add_argument("--n-skip-override", nargs="+", default=[],
                    metavar="VALUE=ROWS",
                    help="initial-transient rows to drop for single values, "
-                        "e.g. 6=2400 8=1800 (others use --n-skip "
+                        "e.g. 6=2400 77.5=1800 (others use --n-skip "
                         "or --n-skip-cycles)")
     g.add_argument("--strict", action="store_true",
                    help="fail if a requested simulation has no data file "
@@ -81,12 +82,12 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
                         "the held-out simulations (slower)")
 
 
-def _parse_overrides(items: list[str]) -> dict[int, int]:
+def _parse_overrides(items: list[str]) -> dict[int | float, int]:
     out = {}
     for item in items:
         try:
             value, rows = item.split("=")
-            out[int(value)] = int(rows)
+            out[canonical_value(float(value))] = int(rows)
         except ValueError:
             raise SystemExit(f"error: --n-skip-override expects VALUE=ROWS, "
                              f"got {item!r}") from None

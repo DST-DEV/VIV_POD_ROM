@@ -30,6 +30,7 @@ from viv_rom.gpod.results import (CaseProjection, GlobalPODResult,
                                   LeaveOneOutResult, LocalReference,
                                   SubspaceAngles)
 from viv_rom.gpod.snapshots import CaseSnapshots
+from viv_rom.parameters import values_array
 from viv_rom.pod.core import PODResult
 from viv_rom.pod.preprocessing import PhysicalReconstructor, Preprocessing
 
@@ -128,7 +129,7 @@ def subspace_angles(cases: Sequence[CaseProjection], basis: GlobalBasis,
                             for a, b in zip(local[:-1], local[1:])])
     to_global = np.degrees([principal_angles(a, basis.modes[:, :k])
                             for a in local])
-    return SubspaceAngles(values=np.array([c.value for c in cases], int),
+    return SubspaceAngles(values=values_array([c.value for c in cases]),
                           k=k, neighbour=neighbour, to_global=to_global)
 
 
@@ -143,7 +144,7 @@ def _fit(cases: Sequence[PoolableCase], config: GlobalPODConfig
 
 
 def analyse_snapshots(cases: Sequence[CaseSnapshots], config: GlobalPODConfig,
-                      missing: Sequence[int] = ()) -> GlobalPODResult:
+                      missing: Sequence[int | float] = ()) -> GlobalPODResult:
     """Fit the global basis to ``cases`` and analyse every simulation.
 
     Parameters
@@ -151,7 +152,7 @@ def analyse_snapshots(cases: Sequence[CaseSnapshots], config: GlobalPODConfig,
     cases : sequence of CaseSnapshots
         See :func:`viv_rom.gpod.snapshots.load_snapshots`.
     config : GlobalPODConfig
-    missing : sequence of int
+    missing : sequence of int or float
         Requested values that had no file (only recorded in the result).
     """
     cases = list(cases)
@@ -207,5 +208,5 @@ def leave_one_out_snapshots(cases: Sequence[CaseSnapshots],
         bases.append(basis)
     return LeaveOneOutResult(
         parameter=config.parameter,
-        values=np.array([c.value for c in cases], dtype=int),
+        values=values_array([c.value for c in cases]),
         cases=tuple(projections), bases=tuple(bases))

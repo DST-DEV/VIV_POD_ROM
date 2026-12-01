@@ -47,6 +47,7 @@ from viv_rom.gpod.config import GlobalPODConfig
 from viv_rom.gpod.core import fit_global_basis
 from viv_rom.gpod.diagnostics import DiagnosticsOptions, local_reference
 from viv_rom.gpod.snapshots import CaseSnapshots
+from viv_rom.parameters import canonical_value, values_array
 from viv_rom.registry import Registry
 
 logger = logging.getLogger(__name__)
@@ -117,7 +118,7 @@ class ConvergenceConfig:
         How the first simulation is chosen: a name in ``START_RULES``
         (``"first"``, ``"middle"``, ``"last"``, ``"most_demanding"`` (needs
         the most modes on its own), ``"value"`` (``start_value``)).
-    start_value : int or None
+    start_value : int, float or None
         Sweep value to start with (``start="value"``).
     n_modes_max : int or None
         Modes of the basis that are analysed. Limits the cost (the
@@ -136,7 +137,7 @@ class ConvergenceConfig:
     selection: str | None = None
     n_modes_select: int | None = None
     start: str = "middle"
-    start_value: int | None = None
+    start_value: int | float | None = None
     n_modes_max: int | None = 100
     max_cases: int | None = None
     report_ranks: tuple[int, ...] | None = None
@@ -239,7 +240,7 @@ class ConvergenceResult:
     Attributes
     ----------
     parameter : str
-    values : ndarray of int
+    values : ndarray
         The pool: sweep values (ascending).
     criteria : tuple of CriterionInfo
     selection : str
@@ -275,7 +276,7 @@ class ConvergenceResult:
     @property
     def order(self) -> np.ndarray:
         """Sweep values in the order they entered the basis."""
-        return np.array([s.added for s in self.steps], dtype=int)
+        return values_array([s.added for s in self.steps])
 
     @property
     def n_cases(self) -> np.ndarray:
@@ -364,7 +365,7 @@ class ConvergenceResult:
         Exact for centering ``"case"``, where the local fluctuations are the
         blocks of the pooled matrix; for other centerings an approximation.
         """
-        index = {int(v): j for j, v in enumerate(self.values)}
+        index = {canonical_value(v): j for j, v in enumerate(self.values)}
         bounds = []
         for step in self.steps:
             pool = [index[v] for v in step.included]
@@ -566,7 +567,7 @@ def run_convergence(cases: Sequence[CaseSnapshots], config: ConvergenceConfig,
     # curves, selection_error, ...) is indexed in this order, and ``members``
     # holds indices into it.
     cases = sorted(cases, key=lambda c: c.value)
-    values = np.array([c.value for c in cases], dtype=int)
+    values = values_array([c.value for c in cases])
     if len(np.unique(values)) != len(values):
         raise ValueError(f"Duplicate sweep values in the pool: "
                          f"{values.tolist()}.")
@@ -656,12 +657,12 @@ def run_convergence(cases: Sequence[CaseSnapshots], config: ConvergenceConfig,
         # (e) Record this step: who was added, who is in the basis, and all
         # per-simulation numbers of the pool, for the report and the figures.
         steps.append(ConvergenceStep(
-            added=int(values[members[-1]]),
-            included=tuple(int(values[i]) for i in members),
+            added=canonical_value(values[members[-1]]),
+            included=tuple(canonical_value(values[i]) for i in members),
             n_modes=basis.n_modes, n_modes_total=n_modes_total,
             pooled_tolerance=basis.modes_for_energy(1.0 - pod.force_tolerance),
             n_select=rank, selection_error=error,
-            next_value=None if nxt is None else int(values[nxt]),
+            next_value=None if nxt is None else canonical_value(values[nxt]),
             required=required, curves=curves, weights=basis.weights))
         # Progress line: modes needed by the members and by the whole pool
         # for the selection criterion (- = not reached).
@@ -670,7 +671,7 @@ def run_convergence(cases: Sequence[CaseSnapshots], config: ConvergenceConfig,
                     len(members), pod.parameter, steps[-1].added,
                     _show(_members_max(required[selection], members)),
                     _show(_pool_max(required[selection])),
-                    "" if nxt is None else f"; next: {values[nxt]}")
+                    "" if nxt is None else f"; next: {values[nxt]:g}")
         if nxt is None:
             break
         members.append(nxt)

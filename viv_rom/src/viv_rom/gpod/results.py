@@ -57,7 +57,7 @@ class CaseProjection(DecomposedCase):
 
     Attributes
     ----------
-    value : int
+    value : int or float
         Sweep-parameter value.
     config : PODConfig
     force_file : ForceFieldFile
@@ -91,7 +91,7 @@ class CaseProjection(DecomposedCase):
         Reconstruction error of the force field with the global modes, in
         the normalised space and (if normalised) in physical units.
     """
-    value: int
+    value: int | float
     config: PODConfig
     force_file: ForceFieldFile
     field: np.ndarray | None
@@ -137,7 +137,7 @@ class SubspaceAngles:
 
     Attributes
     ----------
-    values : ndarray of int, shape (n_cases,)
+    values : ndarray, shape (n_cases,)
     k : int
         Subspace dimension.
     neighbour : ndarray, shape (n_cases - 1, k)
@@ -225,7 +225,7 @@ class GlobalPODResult(_ProjectionSet):
     ----------
     parameter : str
         Name of the varying parameter.
-    values : ndarray of int
+    values : ndarray
         Its values (ascending), one per simulation.
     y : ndarray
         Spanwise stations.
@@ -238,7 +238,7 @@ class GlobalPODResult(_ProjectionSet):
         Global modes for 99 % of the *pooled* energy.
     angles : SubspaceAngles or None
         Needs local references (``compute_local``).
-    missing : tuple of int
+    missing : tuple of int or float
         Requested values without a data file.
     """
     parameter: str
@@ -250,7 +250,7 @@ class GlobalPODResult(_ProjectionSet):
     cases: tuple[CaseProjection, ...]
     n99: int | None
     angles: SubspaceAngles | None = None
-    missing: tuple[int, ...] = ()
+    missing: tuple[int | float, ...] = ()
 
     # The basis
     @property
@@ -272,14 +272,14 @@ class GlobalPODResult(_ProjectionSet):
                          time_coeff=np.empty((b.n_modes, 0)))
 
     # Per case
-    def case(self, value: int) -> CaseProjection:
+    def case(self, value: int | float) -> CaseProjection:
         for c in self.cases:
             if c.value == value:
                 return c
         raise KeyError(f"No simulation with {self.parameter} = {value} "
                        f"(have {self.values.tolist()}).")
 
-    def reconstruct(self, value: int, r: int) -> np.ndarray:
+    def reconstruct(self, value: int | float, r: int) -> np.ndarray:
         """Rank-``r`` field of one simulation in physical units (N/m)."""
         return self.case(value).reconstruct(r)
 
@@ -337,7 +337,7 @@ class LeaveOneOutResult(_ProjectionSet):
     Attributes
     ----------
     parameter : str
-    values : ndarray of int
+    values : ndarray
     cases : tuple of CaseProjection
         ``cases[i]`` is simulation ``values[i]`` projected onto the basis of
         all the others.

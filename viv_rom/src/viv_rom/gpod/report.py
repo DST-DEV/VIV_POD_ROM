@@ -92,7 +92,7 @@ def _case_section(result: GlobalPODResult, config: GlobalPODConfig
              f"{force_metric_label(result.error_metric)} of the force "
              "fluctuation with r global modes ---"]
     head = f"{config.parameter[:10]:>10} {'snaps':>6} {'periods':>8}"
-    cells = [f"{c.value:10d} {c.pod.time_coeff.shape[1]:6d} "
+    cells = [f"{c.value:10g} {c.pod.time_coeff.shape[1]:6d} "
              f"{c.n_periods:8.1f}" for c in result.cases]
     return lines + _error_table(head, cells, result, _ERROR_RANKS)
 
@@ -135,7 +135,7 @@ def _mode_count_section(criteria: Sequence[ModeCountCriterion],
     lines.append(f"{config.parameter[:10]:>10}" + "".join(
         f"{i:>{width}}" for i in ids))
     for i, value in enumerate(result.values):
-        lines.append(row(str(value),
+        lines.append(row(f"{value:g}",
                          lambda a, i=i: None if a is None else a[i]))
     lines.append(row("all cases", _all_cases))
     if has_local:
@@ -169,7 +169,7 @@ def _ownership_section(result: GlobalPODResult, config: GlobalPODConfig
              f"{'effective cases':>16}"]
     for k in range(n):
         lines.append(f"{k + 1:4d} {100 * own.owner_share[k]:16.1f} "
-                     f"{own.owner[k]:14d} {own.effective_cases[k]:16.2f}")
+                     f"{own.owner[k]:14g} {own.effective_cases[k]:16.2f}")
     lines.append(f"(equal shares: {100 / n_cases:.1f} % each, {n_cases} "
                  "effective cases; one owner: 100 %, 1 effective case)")
     return lines
@@ -193,5 +193,5 @@ def _loo_section(loo: LeaveOneOutResult, config: GlobalPODConfig
              f"{force_metric_label(loo.error_metric)} of the force "
              "fluctuation ---"]
     head = f"{config.parameter[:10]:>10}"
-    cells = [f"{v:10d}" for v in loo.values]
+    cells = [f"{v:10g}" for v in loo.values]
     return lines + _error_table(head, cells, loo, _LOO_ERROR_RANKS)

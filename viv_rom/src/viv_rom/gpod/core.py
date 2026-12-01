@@ -29,6 +29,7 @@ import numpy as np
 from scipy.linalg import subspace_angles
 
 from viv_rom.gpod.pooling import make_centering, make_weighting
+from viv_rom.parameters import values_array
 from viv_rom.pod.phase import canonical_signs
 
 
@@ -42,7 +43,7 @@ class PoolableCase(Protocol):
     else with these members (a test double, an in-memory data set) can be
     pooled too.
     """
-    value: int
+    value: int | float
 
     @property
     def n_t(self) -> int:
@@ -187,7 +188,7 @@ class GlobalBasis:
 
     Attributes
     ----------
-    values : ndarray of int, shape (n_cases,)
+    values : ndarray, shape (n_cases,)
         Sweep-parameter values of the simulations the basis was fitted to.
     modes : ndarray, shape (n_points, n_modes)
         Orthonormal spatial modes, ordered by pooled energy and oriented by
@@ -297,7 +298,7 @@ def fit_global_basis(cases: Sequence[PoolableCase],
         energy_frac, cum_energy = energy_frac[:k], cum_energy[:k]
 
     return GlobalBasis(
-        values=np.array([c.value for c in cases], dtype=int), modes=modes,
+        values=values_array([c.value for c in cases]), modes=modes,
         sigma=sigma, energy_frac=energy_frac, cum_energy=cum_energy,
         centering=centering, weighting=weighting, weights=weights,
         n_snapshots=np.array([c.n_t for c in cases], dtype=int),

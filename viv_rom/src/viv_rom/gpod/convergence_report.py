@@ -9,7 +9,7 @@ import numpy as np
 
 from viv_rom.gpod.convergence import (ConvergenceConfig, ConvergenceResult,
                                       CriterionInfo)
-from viv_rom.parameters import sweep_parameter
+from viv_rom.parameters import canonical_value, sweep_parameter
 
 
 def summary_text(result: ConvergenceResult, config: ConvergenceConfig) -> str:
@@ -81,7 +81,7 @@ def _order_section(result: ConvergenceResult) -> list[str]:
              f"{'step':>4} {spec.symbol + ' added':>12} {'cases':>6} "
              f"{'modes':>6} {'error when chosen %':>20} "
              f"{'pooled modes for force tolerance':>17}"]
-    index = {int(v): i for i, v in enumerate(result.values)}
+    index = {canonical_value(v): i for i, v in enumerate(result.values)}
     for i, step in enumerate(result.steps):
         if i == 0:
             chosen, modes = float("nan"), None

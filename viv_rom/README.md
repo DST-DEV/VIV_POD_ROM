@@ -61,7 +61,10 @@ explicit list:
     viv spod     --case a01_p85_i50 -u 10 --parameter pitch --values 75 80 90      # irregular list
 
 `--values` takes the values of `--parameter` (`wind_speed` if omitted) and
-replaces a range. Each value writes to its own folder: the default folder
+replaces a range. Values and range limits may be fractional (`--values 75 77.5 80`,
+`--pitch-start 75 --pitch-stop 80 --pitch-step 2.5`; the file name then has to
+match, e.g. `p77.50...`; `--n-skip-override 77.5=1800` likewise); whole numbers
+are treated as integers as before. Each value writes to its own folder: the default folder
 `results/<data>/<case>/u<speed>/<method>` already differs per pitch and
 inclination (they are part of the case code); with `-o DIR` the results go to
 `DIR/<folder of the value>` (`DIR/p80`, ...). Values without a `.1HY` file are

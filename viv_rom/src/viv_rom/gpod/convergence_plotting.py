@@ -15,7 +15,8 @@ from matplotlib import colors
 from matplotlib.figure import Figure
 
 from viv_rom.gpod.convergence import ConvergenceResult, CriterionInfo
-from viv_rom.parameters import parameter_label, sweep_parameter
+from viv_rom.parameters import (canonical_value, parameter_label,
+                                sweep_parameter)
 
 
 def _grid(criteria: Sequence[CriterionInfo], sharey: bool = False
@@ -201,7 +202,7 @@ def plot_greedy_path(result: ConvergenceResult) -> Figure:
     colour is the error that got it chosen (projection onto the basis before
     it was added, for the selection criterion), the star the first one.
     """
-    index = {int(v): i for i, v in enumerate(result.values)}
+    index = {canonical_value(v): i for i, v in enumerate(result.values)}
     chosen = [np.nan] + [result.steps[i - 1].selection_error[index[s.added]]
                          for i, s in enumerate(result.steps) if i > 0]
     chosen = np.array(chosen)
