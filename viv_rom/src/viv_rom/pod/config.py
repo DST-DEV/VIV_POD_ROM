@@ -144,4 +144,8 @@ class PODConfig(CaseConfig):
 
     @property
     def default_output_dir(self):
-        return self.output_dir_for("pod")
+        return self.output_dir_for(self.pod)
+
+    @property
+    def analysis_name(self):
+        return "pod"

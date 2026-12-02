@@ -290,7 +290,7 @@ def run_over_sweep(args: argparse.Namespace,
         if adapt is not None:
             config = adapt(config, not done)
         out = None if args.output_dir is None else \
-            Path(args.output_dir) / spec.tag_of(value)
+            Path(args.output_dir) / spec.tag_of(value) / config.analysis_name
         try:
             run(config, output_dir=out)
         except FileNotFoundError as err:

@@ -190,4 +190,8 @@ class GlobalPODConfig:
         path = Path("results") / f"{self.base.data_dir.stem}" \
             / (self.parameter + "_sweep") \
             / (self.case_label + ws)
-        return path / f"gpod"
+        return path / self.analysis_name
+
+    @property
+    def analysis_name(self):
+        return "gpod"

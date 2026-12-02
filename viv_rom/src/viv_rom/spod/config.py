@@ -122,4 +122,8 @@ class SPODConfig(CaseConfig):
 
     @property
     def default_output_dir(self):
-        return self.output_dir_for("spod")
+        return self.output_dir_for(self.analysis_name)
+
+    @property
+    def analysis_name(self):
+        return "spod"

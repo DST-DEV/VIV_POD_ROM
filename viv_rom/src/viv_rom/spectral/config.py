@@ -110,4 +110,8 @@ class SpectralConfig(CaseConfig):
 
     @property
     def default_output_dir(self):
-        return self.output_dir_for("spectral")
+        return self.output_dir_for(self.analysis_name)
+
+    @property
+    def analysis_name(self):
+        return "spectral"
