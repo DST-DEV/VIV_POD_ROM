@@ -47,7 +47,8 @@ from viv_rom.spectral.config import SpectralConfig  # noqa: E402
 from viv_rom.spectral.pipeline import analyse as spectral_analyse  # noqa: E402
 from viv_rom.spectral.forcing_response import ForcingResponse  # noqa: E402
 from viv_rom.spectral.shedding import SheddingFrequencies  # noqa: E402
-from viv_rom.signal_utils import dominant_frequency  # noqa: E402
+from viv_rom.signal_utils import (dominant_frequency,  # noqa: E402
+                                  fit_harmonics)
 from viv_rom.domain.blade import BladeGeometry  # noqa: E402
 from viv_rom.domain.inflow import InflowConvention  # noqa: E402
 
@@ -93,22 +94,25 @@ class SheddingPlotMode(Enum):
 # =============================================================================
 # User configuration
 # =============================================================================
-SWEEP = Sweep.WIND_SPEED
-SWEEP_MODE = SweepMode.ALL
+SWEEP = Sweep.PITCH
+SWEEP_MODE = SweepMode.VALUES
 
 # Values of the swept parameter
 SWEEP_VALUES: dict[Sweep, list[float]] = {
     Sweep.WIND_SPEED: list(range(8, 23)),
     Sweep.PITCH: [70, 80, 90, 100, 110],
     # Sweep.PITCH: [75, 80, 85, 90, 95, 100, 105],
+    Sweep.PITCH: [70.0, 75.0, 77.5, 80.0, 82.5, 85.0, 87.5, 90.0, 92.5,
+                  95.0, 97.5, 100.0, 102.5, 105.0, 110.0],
     Sweep.INCLINATION: [10, 20, 30, 40, 50, 60, 80],
 }
 
 # Fixed parameters (the entry of the swept parameter is ignored)
 BASE_PARAMS: dict[str, float] = dict(
-    amplitude=1.0 if SWEEP is Sweep.WIND_SPEED else 0.5,
+    # amplitude=1.0 if SWEEP is Sweep.WIND_SPEED else 0.5,
+    amplitude=1.0,
     pitch=85,
-    inclination=50,
+    inclination=60,
     wind_speed=18,
 )
 
@@ -116,27 +120,30 @@ BASE_PARAMS: dict[str, float] = dict(
 DATA_DIR = Path(__file__).parent / "data"
 DATA_DIRS: dict[Sweep, Path] = {
     Sweep.WIND_SPEED: DATA_DIR / "p85i50_a1p00_usweep",
-    Sweep.PITCH: DATA_DIR / "a0p50_u18p00",
-    Sweep.INCLINATION: DATA_DIR / "a0p50_u18p00",
+    # Sweep.PITCH: DATA_DIR / "a0p50_u18p00_extended",
+    Sweep.PITCH: DATA_DIR / "a1p00_u18p00",
+    Sweep.INCLINATION: DATA_DIR / "a0p50_u18p00_extended",
 }
 
 POD_FIELD = "combined"
-NORMALIZER = "work"
+NORMALIZER = ()
+# NORMALIZER = "work"
 SPEC_FIELD = "both"
 FRAME = "motion"
 
 R_ROOT = 2.8       # [m] Blade root radius
 F_FORCING = .67    # [Hz] Forcing frequency (= first edgewise natural freq.)
+N_HARMONICS = 6    # Harmonics of f_forcing counted as periodic content
 DT = 1/F_FORCING/200 if SWEEP is Sweep.WIND_SPEED else .006  # [s] Time step of the simulations
-N_SKIP_PERIODS = 4  # How many periods to skip at the beginning of each file
+N_SKIP_PERIODS = 2  # How many periods to skip at the beginning of each file
 BLADE_FILE = Path(__file__).parent / "data" / "IEA_10MW" \
     / "IEA-10-198-RWT.yaml"
 
 PER_PERIOD = 1/(DT*F_FORCING)
 N_SKIP = int(np.floor(N_SKIP_PERIODS * PER_PERIOD))  # Time steps to skip
 
-NORMALIZE_WIND_SPEED = True   # divide forces / energies by U^2
-UNWRAP_PHASE = True
+NORMALIZE_WIND_SPEED = False   # divide forces / energies by U^2
+UNWRAP_PHASE = False
 ABSCISSA_COORD = AbcissaType.SPAN_POS
 RED_VEL_AXIS_MAX = 50
 CHAR_LENGTH = CharacteristicLength.PROJECTED_CHORD
@@ -216,6 +223,7 @@ def make_configs(sweep: Sweep, values: list[float]):
                       inclination=p["inclination"],
                       wind_speed=p["wind_speed"], data_dir=DATA_DIRS[sweep])
         pod_cfgs[v] = PODConfig(**common, field=POD_FIELD,
+                                frame=FRAME,
                                 normalization=NORMALIZER, n_skip=N_SKIP)
         spec_cfgs[v] = SpectralConfig(**common, field=SPEC_FIELD,
                                       frame=FRAME, unwrap_phase=UNWRAP_PHASE,
@@ -539,6 +547,124 @@ def plot_sectional_energy_pcolormesh(ctx: PlotContext,
     return fig
 
 
+def physical_components(res) -> np.ndarray:
+    """Physical (not normalised) force field of a POD result, split into its
+    force components: shape (n_components, n_stations, n_t)."""
+    info = res.field_info
+    if info.kind == "combined":
+        return np.stack(info.split(res.field))
+    return np.asarray(res.field)[None]
+
+
+def force_fluctuation(res) -> np.ndarray:
+    """RMS over time of the force fluctuation (time mean removed) at every
+    station [N/m], both force components combined: shape (n_stations,)."""
+    comps = physical_components(res)
+    fluct = comps - comps.mean(axis=-1, keepdims=True)
+    return np.sqrt(np.mean(fluct ** 2, axis=-1).sum(axis=0))
+
+
+def nonperiodic_share(res, f_forcing: float, n_harmonics: int) -> np.ndarray:
+    """Share of the force variance that is not periodic at the first
+    ``n_harmonics`` multiples of ``f_forcing``: shape (n_stations,).
+
+    ``1 - R^2`` of the joint least-squares harmonic fit (see
+    :func:`viv_rom.signal_utils.fit_harmonics`), with the variances of the
+    force components added up before dividing. ``nan`` where the force does
+    not vary at all.
+    """
+    comps = physical_components(res)
+    n_comp, n_st, n_t = comps.shape
+    flat = comps.reshape(-1, n_t)
+    _, _, explained = fit_harmonics(signals=flat, t=res.t, f=f_forcing,
+                                    n_harmonics=n_harmonics)
+    total = np.sum((flat - flat.mean(axis=1, keepdims=True)) ** 2, axis=1)
+    resid = ((1.0 - explained) * total).reshape(n_comp, n_st).sum(axis=0)
+    total = total.reshape(n_comp, n_st).sum(axis=0)
+    return np.divide(resid, total, out=np.full_like(resid, np.nan),
+                     where=total > 0)
+
+
+def plot_force_fluctuation(ctx: PlotContext,
+                           fluctuation: Mapping[float, np.ndarray],
+                           normalize: bool = True) -> Figure:
+    """RMS of the force fluctuation along the span, one line per case."""
+    fig, ax = plt.subplots(figsize=(6, 4))
+    cmap = mpl.colormaps[CMAP]
+    for i, (v, fluct) in enumerate(fluctuation.items()):
+        factor = ctx.norm_factor(v) if normalize else 1.0
+        ax.plot(ctx.abscissa[i], fluct[ctx.span_mask] / factor,
+                c=cmap(ctx.norm(v)), zorder=1)
+    ax.set_xlabel(ABSCISSA_COORD.value)
+    _set_red_vel_xlim(ax)
+    unit = "N/m" if not NORMALIZE_WIND_SPEED else "N/m / (m/s)^2"
+    ax.set_ylabel(f"RMS force fluctuation [{unit}]")
+    ax.set_title("Fluctuation of the physical force field")
+    ax.grid(alpha=.8, zorder=0)
+    _colorbar(fig, ax, ctx)
+    fig.tight_layout()
+    return fig
+
+
+def plot_nonperiodic_share(ctx: PlotContext,
+                           share: Mapping[float, np.ndarray],
+                           title: str) -> Figure:
+    """Non-periodic share of the force variance along the span, one line per
+    case; periodic = the first ``n_harmonics`` multiples of f_forcing."""
+    fig, ax = plt.subplots(figsize=(6, 4))
+    cmap = mpl.colormaps[CMAP]
+    for i, (v, s) in enumerate(share.items()):
+        ax.plot(ctx.abscissa[i], s[ctx.span_mask], c=cmap(ctx.norm(v)),
+                zorder=1)
+    ax.set_xlabel(ABSCISSA_COORD.value)
+    _set_red_vel_xlim(ax)
+    ax.set_ylim(0, 1)
+    ax.set_ylabel("Non-periodic share of the variance [-]")
+    ax.set_title(f"Non-periodic variance share ({title})")
+    ax.grid(alpha=.8, zorder=0)
+    _colorbar(fig, ax, ctx)
+    fig.tight_layout()
+    return fig
+
+
+def plot_force_fluctuation_pcolormesh(ctx: PlotContext,
+                                      fluctuation: Mapping[float, np.ndarray],
+                                      normalize: bool = True) -> Figure:
+    """RMS of the force fluctuation, sweep value against span."""
+    Z = np.asarray([fluct[ctx.span_mask]
+                    / (ctx.norm_factor(v) if normalize else 1.0)
+                    for v, fluct in fluctuation.items()])
+    X, Y = ctx.mesh_xy()
+    fig, ax = plt.subplots(figsize=(7, 4))
+    pcm = ax.pcolormesh(X, Y, Z, shading="auto", cmap=CMAP)
+    unit = "N/m" if not NORMALIZE_WIND_SPEED else "N/m / (m/s)^2"
+    fig.colorbar(pcm, ax=ax).set_label(f"RMS force fluctuation [{unit}]")
+    _set_red_vel_xlim(ax)
+    ax.set_xlabel(ABSCISSA_COORD.value)
+    ax.set_ylabel(ctx.sweep.label)
+    ax.set_title("Fluctuation of the physical force field")
+    fig.tight_layout()
+    return fig
+
+
+def plot_nonperiodic_share_pcolormesh(ctx: PlotContext,
+                                      share: Mapping[float, np.ndarray],
+                                      title: str) -> Figure:
+    """Non-periodic variance share, sweep value against span."""
+    Z = np.asarray([s[ctx.span_mask] for s in share.values()])
+    X, Y = ctx.mesh_xy()
+    fig, ax = plt.subplots(figsize=(7, 4))
+    pcm = ax.pcolormesh(X, Y, Z, shading="auto", cmap=CMAP, vmin=0, vmax=1)
+    fig.colorbar(pcm, ax=ax).set_label("Non-periodic share of the variance "
+                                       "[-]")
+    _set_red_vel_xlim(ax)
+    ax.set_xlabel(ABSCISSA_COORD.value)
+    ax.set_ylabel(ctx.sweep.label)
+    ax.set_title(f"Non-periodic variance share ({title})")
+    fig.tight_layout()
+    return fig
+
+
 # =============================================================================
 # Spectral plots
 # =============================================================================
@@ -813,6 +939,32 @@ def main():
     save_fig(plot_sectional_energy_pcolormesh(ctx, power,
                                               sheddings=sheddings),
              pod_dir, "power_sectional_mesh_" + suffix)
+
+    f_forcing = pod_cfgs[values[0]].f_forcing
+    fluctuation = {v: force_fluctuation(pod_res[v]) for v in values}
+    save_fig(plot_force_fluctuation(ctx, fluctuation),
+             pod_dir, "force_fluctuation_" + suffix)
+    save_fig(plot_force_fluctuation_pcolormesh(ctx, fluctuation),
+             pod_dir, "force_fluctuation_mesh_" + suffix)
+
+    for n_h, tag, title in (
+        (1, "f_forcing", "$f_{forcing}$ only"),
+        (N_HARMONICS, "harmonics",
+         f"first {N_HARMONICS} harmonics of $f_{{forcing}}$")):
+        share = {v: nonperiodic_share(pod_res[v], f_forcing, n_h)
+                 for v in values}
+        save_fig(plot_nonperiodic_share(ctx, share, title),
+                 pod_dir, f"nonperiodic_share_{tag}_" + suffix)
+        save_fig(plot_nonperiodic_share_pcolormesh(ctx, share, title),
+                 pod_dir, f"nonperiodic_share_{tag}_mesh_" + suffix)
+
+    # Plot non-periodic share of harmonics 2 - N_HARMONICS
+    share2nh = {v: 1 - nonperiodic_share(pod_res[v], f_forcing, 1)
+                + nonperiodic_share(pod_res[v], f_forcing, N_HARMONICS)
+                for v in values}
+    save_fig(plot_nonperiodic_share_pcolormesh(
+        ctx, share2nh, f"Harmonics 2 - {N_HARMONICS} of $f_{{forcing}}$"),
+        pod_dir, f"nonperiodic_share_2_{N_HARMONICS}_mesh_" + suffix)
 
     print("done")
 
