@@ -5,22 +5,30 @@ from enum import Enum
 import numpy as np
 import matplotlib as mpl
 import matplotlib.pyplot as plt
+from matplotlib.lines import Line2D
 from mpl_toolkits.axes_grid1 import make_axes_locatable
 from matplotlib.animation import FuncAnimation
 
-from viv_rom.io.cfd.cfd_reader import HyReader
+from viv_rom.io.cfd.cfd_reader import HyReader, FILE_PATTERNS
 from viv_rom.domain.frames import MotionAlignedFrame
 from viv_rom.domain.motion import FIRST_EDGEWISE_MODE
 
 
 class PlotMetric(Enum):
     FORCE = "force"
+    COMBINED_FORCE = "combined_force"  # magnitude sqrt(Fx^2 + Fz^2)
     POWER = "power"
 
 
 class AbscissaMetric(Enum):
     TIME = "Time [s]"
     PERIOD = "Forcing period"
+
+
+class MotionMetric(Enum):
+    NONE = "none"  # no motion panel in the animation
+    DISPLACEMENT = "displacement"
+    VELOCITY = "velocity"
 
 
 @dataclass
@@ -40,8 +48,20 @@ class Case:
                           f"f={self.f_forcing}")
 
 
+@dataclass
+class CaseResult:
+    """Everything computed for one Case."""
+    data: object  # force field returned by the reader
+    lines: tuple  # 1 or 2 arrays (n_y, n_t) shown in contour + animation
+    labels: tuple  # labels matching `lines`
+    unit: str  # unit of `lines`
+    motion: tuple | None  # 2 arrays (n_y, n_t), or None if disabled
+    motion_labels: tuple | None
+    motion_unit: str | None
+
+
 # Define diverging colormap (only used if CENTER_CONTOURS_AT_ZERO = True)
-colors = [
+cmap_colors = [
     "#05bdfa",  # light blue
     "#055be4",  # vibrant blue
     "#0c17bd",  # deep vibrant blue
@@ -54,7 +74,7 @@ colors = [
 ]
 
 cmap_diverging = mpl.colors.LinearSegmentedColormap.from_list(
-    "blue_black_inferno", colors, N=256)
+    "blue_black_inferno", cmap_colors, N=256)
 
 # =============================================================================
 # User config
@@ -100,22 +120,66 @@ CASES = [
 
 ALIGN_FRAME = True
 REMOVE_MEAN = False
-NORMALIZE_ANIMATION = True
-PLOTMETRIC = PlotMetric.POWER
+NORMALIZE_ANIMATION = True  # normalizes the force/power lines (not the motion)
+# FORCE: two components, COMBINED_FORCE: magnitude of Fx & Fz, POWER: power
+PLOTMETRIC = PlotMetric.FORCE
+# Motion panel in the animation: NONE, DISPLACEMENT or VELOCITY
+MOTION_METRIC = MotionMetric.DISPLACEMENT
 ABSCISSA_METRIC = AbscissaMetric.TIME
-PLOT_CONTOURS = True  # one contour figure (2 axes) per case
+PLOT_CONTOURS = True  # one contour figure (1 or 2 axes) per case
 N_LEVELS = 50  # Number of levels for the contour plot
 CENTER_CONTOURS_AT_ZERO = True  # Whether to center the colormap for the contours at zero
 CONTOURS_EQUAL_LIMS = False  # Whether the positive and negative cbar lims of the contour plot should be equal
-OUTPUT_DIR = Path(__file__).parent / "results"
-SAVE_FIGS = True
+OUTPUT_DIR = Path(__file__).parent / "results" / DATA_DIR.stem
+SAVE_FIGS = False
+
+# Metrics that produce a single line/contour (no second component)
+SINGLE_COMPONENT = (PLOTMETRIC is PlotMetric.COMBINED_FORCE
+                    or (PLOTMETRIC is PlotMetric.POWER and ALIGN_FRAME))
 
 
 # =============================================================================
 # Data loading
 # =============================================================================
+def compute_motion(case, data):
+    """Return ((m1, m2), (label_1, label_2), unit) or (None, None, None)."""
+    if MOTION_METRIC is MotionMetric.NONE:
+        return None, None, None
+
+    omega = 2 * np.pi * case.f_forcing
+
+    if MOTION_METRIC is MotionMetric.VELOCITY:
+        vx, vz = (FIRST_EDGEWISE_MODE.velocity(component=c, y=data.y, t=data.t,
+                                               amplitude=case.amplitude,
+                                               omega=omega)
+                  for c in ("x", "z"))
+        m1, m2, symbol, unit = vx, vz, "v", "m/s"
+    elif MOTION_METRIC is MotionMetric.DISPLACEMENT:
+        mode_x, mode_z = (FIRST_EDGEWISE_MODE.modeshape(component=c, y=data.y,
+                                                        normalize=False)
+                          for c in ("x", "z"))
+        scaling = case.amplitude * np.sin(omega * data.t)
+
+        m1 = np.atleast_2d(mode_x).T * scaling
+        m2 = np.atleast_2d(mode_z).T * scaling
+        symbol, unit = "u", "m"
+    else:
+        raise ValueError("Invalid motion metric selected")
+
+    if ALIGN_FRAME:
+        frame = MotionAlignedFrame(FIRST_EDGEWISE_MODE)
+        transformed = frame.transform(data.y, m1, m2)
+        m1 = np.round(transformed["fpar"], 5)
+        m2 = np.round(transformed["fperp"], 5)
+        labels = (f"{symbol}∥", f"{symbol}⊥")
+    else:
+        labels = (f"{symbol}x", f"{symbol}z")
+
+    return (m1, m2), labels, unit
+
+
 def compute_case(reader, case):
-    """Return (data, line_data1, line_data2, label_1, label_2, unit)."""
+    """Return a CaseResult for one case."""
     data = reader.retrieve_force_field(amplitude=case.amplitude,
                                        pitch=case.pitch,
                                        inclination=case.inclination,
@@ -128,14 +192,19 @@ def compute_case(reader, case):
         if ALIGN_FRAME:
             frame = MotionAlignedFrame(FIRST_EDGEWISE_MODE)
             forces_transformed = frame.transform(data.y, data.Fx, data.Fz)
-            line_data1 = forces_transformed["fpar"]
-            line_data2 = forces_transformed["fperp"]
+            lines = (forces_transformed["fpar"], forces_transformed["fperp"])
 
-            label_1, label_2 = frame.labels.values()
+            labels = tuple(frame.labels.values())
         else:
-            line_data1, line_data2 = data.Fx, data.Fz
-            label_1, label_2 = "Fx", "Fz"
+            lines = (data.Fx, data.Fz)
+            labels = ("Fx", "Fz")
 
+        unit = "N/m"
+    elif PLOTMETRIC is PlotMetric.COMBINED_FORCE:
+        # Magnitude is invariant to the frame rotation, so ALIGN_FRAME has no
+        # effect here
+        lines = (np.hypot(data.Fx, data.Fz),)
+        labels = ("|F|",)
         unit = "N/m"
     elif PLOTMETRIC is PlotMetric.POWER:
         omega = 2 * np.pi * case.f_forcing
@@ -147,15 +216,12 @@ def compute_case(reader, case):
                                           omega=omega)
 
         if ALIGN_FRAME:
-            line_data1 = data.Fx * vx + data.Fz * vz
-            line_data2 = np.zeros_like(line_data1)
-
-            label_1, label_2 = "P∥", "P⊥"
+            # Power perpendicular to motion is always zero => single line
+            lines = (data.Fx * vx + data.Fz * vz,)
+            labels = ("P∥",)
         else:
-            line_data1 = data.Fx * vx
-            line_data2 = data.Fz * vz
-
-            label_1, label_2 = "Px", "Pz"
+            lines = (data.Fx * vx, data.Fz * vz)
+            labels = ("Px", "Pz")
 
         unit = "W/m"
     else:
@@ -163,30 +229,31 @@ def compute_case(reader, case):
 
     if REMOVE_MEAN:
         # Not in-place, so the arrays stored in `data` are never modified
-        line_data1 = line_data1 - line_data1.mean(axis=1)[:, None]
-        line_data2 = line_data2 - line_data2.mean(axis=1)[:, None]
+        lines = tuple(ld - ld.mean(axis=1)[:, None] for ld in lines)
 
-    return data, line_data1, line_data2, label_1, label_2, unit
+    motion, motion_labels, motion_unit = compute_motion(case, data)
+    return CaseResult(data, lines, labels, unit, motion, motion_labels,
+                      motion_unit)
 
 
-reader = HyReader(DATA_DIR)
+reader = HyReader(DATA_DIR, file_pattern=FILE_PATTERNS["piau"])
 results = [compute_case(reader, case) for case in CASES]
 
 # Labels/units are identical for all cases (they only depend on the metric)
-label_1, label_2, lines_unit = results[0][3:]
-labels = (label_1, label_2)
+labels = results[0].labels
+lines_unit = results[0].unit
+n_components = len(labels)
 
 # One distinct color per case
-colors = [plt.get_cmap("tab10")(i % 10) for i in range(len(CASES))]
+case_colors = [plt.get_cmap("tab10")(i % 10) for i in range(len(CASES))]
 
 # =============================================================================
 # 2D contour plots (one figure per case)
 # =============================================================================
 if PLOT_CONTOURS:
-    for case, (data, ld1, ld2, *_) in zip(CASES, results):
-        if PLOTMETRIC is PlotMetric.POWER and ALIGN_FRAME:
-            # Power perpendicular to motion is always zero => second subplot
-            # omitted
+    for case, res in zip(CASES, results):
+        data = res.data
+        if n_components == 1:
             fig_cont, ax_cont = plt.subplots(figsize=(8, 7))
             ax_cont = [ax_cont,]
         else:
@@ -203,17 +270,18 @@ if PLOT_CONTOURS:
         else:
             raise ValueError("Invalid abscissa metric.")
 
-        line_data = (ld1, ld2)
         for idx_ax, ax in enumerate(ax_cont):
             ax.set_title(labels[idx_ax])
 
-            Z = line_data[idx_ax].T
+            Z = res.lines[idx_ax].T
             if np.nanmin(Z) == np.nanmax(Z):
                 continue
 
             vmin = np.floor(np.nanmin(Z) / 10) * 10
             vmax = np.ceil(np.nanmax(Z) / 10) * 10
-            if CENTER_CONTOURS_AT_ZERO:
+            # Centering at zero only makes sense if the data crosses zero
+            # (e.g. not for the force magnitude)
+            if CENTER_CONTOURS_AT_ZERO and vmin < 0 < vmax:
                 if CONTOURS_EQUAL_LIMS:
                     vmax = np.nanmax([np.abs(vmin), np.abs(vmax)])
                     vmin = -vmax
@@ -261,68 +329,124 @@ if PLOT_CONTOURS:
                                      wspace=0.25)
 
         if SAVE_FIGS:
-            case_dir = OUTPUT_DIR / (f"a{case.amplitude:02d}"
-                                     + f"_p{case.pitch:02d}"
-                                     + f"_i{case.inclination:02d}") \
-                                     / f"u{case.wind_speed:02d}" / "data"
-            case_dir.mkdir(exist_ok=True)
+            case_dir = OUTPUT_DIR / (f"a{case.amplitude:.1f}"
+                                     + f"_p{case.pitch:.2f}"
+                                     + f"_i{case.inclination:.2f}"
+                                     + f"_u{case.wind_speed:.2f}") \
+                                     / "data"
+            case_dir.mkdir(exist_ok=True, parents=True)
             fig_cont_name = "Hovmoller_" + PLOTMETRIC.value
             fig_cont.savefig(case_dir / (fig_cont_name + ".png"), dpi=150)
             fig_cont.savefig(case_dir / (fig_cont_name + ".svg"))
+            print(f"Figures saved to {case_dir}")
 
 # =============================================================================
 # Animation
 # =============================================================================
-fig_anim, (ax1_anim, ax2_anim) = plt.subplots(figsize=(10, 8), nrows=2)
+show_motion = MOTION_METRIC is not MotionMetric.NONE
+fig_anim, force_axes = plt.subplots(figsize=(10, 4 * n_components + 1),
+                                    nrows=n_components, sharex=True,
+                                    squeeze=False)
+force_axes = list(force_axes[:, 0])
+
+# Motion components shown on the twin axis of each force/power axis: with two
+# components, axis k shows motion component k; with a single force/power axis
+# both motion components share its twin axis.
+if n_components == 2:
+    motion_idx = [[0], [1]]
+else:
+    motion_idx = [[0, 1]]
+motion_ls = ["--", ":"]  # solid lines are always the force/power
 
 if NORMALIZE_ANIMATION:
-    norm_factors_1 = [np.abs(r[1]).max() or 1 for r in results]
-    norm_factors_2 = [np.abs(r[2]).max() or 1 for r in results]
+    norm_factors = [[np.abs(r.lines[k]).max() or 1 for r in results]
+                    for k in range(n_components)]
 else:
-    norm_factors_1, norm_factors_2 = [[1.0,] * len(results)] * 2
+    norm_factors = [[1.0] * len(results) for _ in range(n_components)]
 
-lines_1, lines_2 = [], []
-for case, color in zip(CASES, colors):
-    l1, = ax1_anim.plot([], [], color=color, label=case.label)
-    l2, = ax2_anim.plot([], [], color=color, label=case.label)
-    lines_1.append(l1)
-    lines_2.append(l2)
+# force_lines[k][i]: line of component k for case i
+force_lines = [[] for _ in range(n_components)]
+for case, color in zip(CASES, case_colors):
+    for k, ax in enumerate(force_axes):
+        line, = ax.plot([], [], color=color, label=case.label)
+        force_lines[k].append(line)
 
-title = ax1_anim.text(0.5, 0.85, "",
-                      bbox={'facecolor': 'w', 'alpha': 0.5, 'pad': 5},
-                      transform=ax1_anim.transAxes, ha="center")
+# Motion on twin axes: motion_lines[k][i] = list of lines (one per component)
+twin_axes = []
+motion_lines = [[] for _ in range(n_components)]
+if show_motion:
+    for k, ax in enumerate(force_axes):
+        twin_axes.append(ax.twinx())
+        for case, color in zip(CASES, case_colors):
+            motion_lines[k].append([
+                twin_axes[k].plot([], [], color=color, ls=motion_ls[j],
+                                  alpha=.8)[0]
+                for j in range(len(motion_idx[k]))])
+
+title = force_axes[0].text(0.5, 0.85, "",
+                           bbox={'facecolor': 'w', 'alpha': 0.5, 'pad': 5},
+                           transform=force_axes[0].transAxes, ha="center")
 
 # Axis limits cover all cases
-span_min = min(r[0].y.min() for r in results)
-span_max = max(r[0].y.max() for r in results)
-for ax, idx, norm in ((ax1_anim, 1, norm_factors_1),
-                      (ax2_anim, 2, norm_factors_2)):
-    lo = min(r[idx].min()/n for r, n in zip(results, norm))
-    hi = max(r[idx].max()/n for r, n in zip(results, norm))
-    if lo == hi:  # e.g. the all-zero P⊥ line: avoid a degenerate axis
-        lo, hi = lo - 1, hi + 1
-    ax.set_xlim(span_min, span_max)
-    ax.set_ylim(lo, hi)
-    ax.set_xlabel('y [m]')
+span_min = min(r.data.y.min() for r in results)
+span_max = max(r.data.y.max() for r in results)
+
+
+def padded_limits(lo, hi, margin=0.0):
+    if lo == hi:  # e.g. an all-zero line: avoid a degenerate axis
+        return lo - 1, hi + 1
+    return lo - margin * (hi - lo), hi + margin * (hi - lo)
+
+
+for k, ax in enumerate(force_axes):
+    lo = min(r.lines[k].min()/n for r, n in zip(results, norm_factors[k]))
+    hi = max(r.lines[k].max()/n for r, n in zip(results, norm_factors[k]))
+    ax.set_ylim(*padded_limits(lo, hi))
+    ax.set_ylabel(f"{labels[k]} [{lines_unit}]")
     ax.grid(True)
-ax1_anim.set_ylabel(f"{label_1} [{lines_unit}]")
-ax2_anim.set_ylabel(f"{label_2} [{lines_unit}]")
-ax1_anim.legend(loc="upper right", fontsize="small")
+
+if show_motion:
+    motion_unit = results[0].motion_unit
+    motion_labels = results[0].motion_labels
+    for k, tax in enumerate(twin_axes):
+        lo = min(r.motion[j].min() for r in results for j in motion_idx[k])
+        hi = max(r.motion[j].max() for r in results for j in motion_idx[k])
+        tax.set_ylim(*padded_limits(lo, hi, margin=0.05))
+        tax.set_ylabel(", ".join(motion_labels[j] for j in motion_idx[k])
+                       + f" [{motion_unit}]")
+
+    # Line style legend: solid = force/power, dashed/dotted = motion
+    for k, tax in enumerate(twin_axes):
+        handles = [Line2D([], [], color="k", ls="-", label=labels[k])]
+        handles += [Line2D([], [], color="k", ls=motion_ls[j], alpha=.8,
+                           label=motion_labels[mj])
+                    for j, mj in enumerate(motion_idx[k])]
+        tax.legend(handles=handles, loc="lower right", fontsize="small")
+
+force_axes[0].set_xlim(span_min, span_max)
+force_axes[-1].set_xlabel('y [m]')
+force_axes[0].legend(loc="upper right", fontsize="small")
 
 # In case the number of time steps doesn't match: animate up to the shortest
-n_frames = min(len(r[0].t) for r in results)
+n_frames = min(len(r.data.t) for r in results)
 
 
 def update(frame):
-    for idx, (res, l1, l2) in enumerate(zip(results, lines_1, lines_2)):
-        data, ld1, ld2 = res[:3]
-        l1.set_data(data.y, ld1[:, frame]/norm_factors_1[idx])
-        l2.set_data(data.y, ld2[:, frame]/norm_factors_2[idx])
+    for i, res in enumerate(results):
+        for k in range(n_components):
+            force_lines[k][i].set_data(
+                res.data.y, res.lines[k][:, frame]/norm_factors[k][i])
+            if show_motion:
+                for j, mj in enumerate(motion_idx[k]):
+                    motion_lines[k][i][j].set_data(res.data.y,
+                                                   res.motion[mj][:, frame])
 
     # Time of the first case is shown (cases are stepped frame by frame)
-    title.set_text(f"t = {results[0][0].t[frame]:.2f} s")
+    title.set_text(f"t = {results[0].data.t[frame]:.2f} s")
 
-    return (*lines_1, *lines_2, title)
+    artists = [ln for comp in force_lines for ln in comp]
+    artists += [ln for comp in motion_lines for case_l in comp for ln in case_l]
+    return (*artists, title)
 
 
 ani = FuncAnimation(
