@@ -4,12 +4,17 @@
 *.pptx
 *.pdf
 *.svg
+*.png
+*.jpg
+*.jpeg
 *.m
 /.vscode/
 /.venv/
 /data/
 /results/
 /figures/
+/archive/
+/experiments/
 /VIV\ POD\ Analysis/
 *.tar.gz
 
