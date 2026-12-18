@@ -133,9 +133,9 @@ FRAME = "motion"
 
 R_ROOT = 2.8       # [m] Blade root radius
 F_FORCING = .67    # [Hz] Forcing frequency (= first edgewise natural freq.)
-N_HARMONICS = 6    # Harmonics of f_forcing counted as periodic content
+N_HARMONICS = 2    # Harmonics of f_forcing counted as periodic content
 DT = 1/F_FORCING/200 if SWEEP is Sweep.WIND_SPEED else .006  # [s] Time step of the simulations
-N_SKIP_PERIODS = 2  # How many periods to skip at the beginning of each file
+N_SKIP_PERIODS = 6  # How many periods to skip at the beginning of each file
 BLADE_FILE = Path(__file__).parent / "data" / "IEA_10MW" \
     / "IEA-10-198-RWT.yaml"
 
@@ -629,15 +629,21 @@ def plot_nonperiodic_share(ctx: PlotContext,
 
 def plot_force_fluctuation_pcolormesh(ctx: PlotContext,
                                       fluctuation: Mapping[float, np.ndarray],
-                                      normalize: bool = True) -> Figure:
+                                      normalize: bool = True,
+                                      normalize_max: bool = True) -> Figure:
     """RMS of the force fluctuation, sweep value against span."""
     Z = np.asarray([fluct[ctx.span_mask]
                     / (ctx.norm_factor(v) if normalize else 1.0)
+                    / (np.nanmax(np.abs(fluct[ctx.span_mask]))
+                       if normalize_max else 1.0)
                     for v, fluct in fluctuation.items()])
     X, Y = ctx.mesh_xy()
     fig, ax = plt.subplots(figsize=(7, 4))
     pcm = ax.pcolormesh(X, Y, Z, shading="auto", cmap=CMAP)
-    unit = "N/m" if not NORMALIZE_WIND_SPEED else "N/m / (m/s)^2"
+    if normalize_max:
+        unit = "normalized"
+    else:
+        unit = "N/m" if not NORMALIZE_WIND_SPEED else "N/m / (m/s)^2"
     fig.colorbar(pcm, ax=ax).set_label(f"RMS force fluctuation [{unit}]")
     _set_red_vel_xlim(ax)
     ax.set_xlabel(ABSCISSA_COORD.value)
