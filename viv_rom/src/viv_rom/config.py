@@ -68,7 +68,7 @@ class CaseConfig:
         Blade root diameter [m]. Only spanwise stations with y larger or equal
         than this value are considered. If None, consider all spanwise
         positions.
-    y_root : float or None
+    y_tip : float or None
         Blade tip diameter [m]. Only spanwise stations with y smaller or equal
         than this value are considered. If None, consider all spanwise
         positions.

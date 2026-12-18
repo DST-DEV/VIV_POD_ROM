@@ -176,7 +176,7 @@ def shedding_frequencies(frame: InflowAlignedFrame, y: np.ndarray,
         (needs the blade geometry).
     y : ndarray, shape (n_stations,)
         Station coordinates [m].
-    y : ndarray, shape (n_time_steps,)
+    t : ndarray, shape (n_time_steps,)
         Time [s].
     wind_speed : float
         Nominal wind speed [m/s] (not projected by the inclination).
@@ -194,7 +194,10 @@ def shedding_frequencies(frame: InflowAlignedFrame, y: np.ndarray,
     y = np.asarray(y, float)
     width = np.asarray(frame.projected_width(y=y, t=t), float)
     with np.errstate(divide="ignore"):
-        scale = np.where(width > 0, wind_speed / width, np.inf)
+        scale = np.where(width > 0,
+                         wind_speed*np.cos(np.deg2rad(60)) / width,
+                         np.inf)  # scale with projected wind speed
+        # scale = np.where(width > 0, wind_speed / width, np.inf)
     return SheddingFrequencies(
         y=y, chord=np.asarray(frame.geometry.chord_at(y), float),
         angle_of_attack=np.asarray(frame.angle_of_attack(y=y, t=t), float),

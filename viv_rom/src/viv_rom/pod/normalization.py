@@ -216,7 +216,7 @@ class WorkWeightNormalizer:
         round-off and truncation error. The floor bounds that. Set it to 0
         to disable (an exactly zero weight is then rejected).
     """
-    floor: float = 1e-3
+    floor: float = 3e-2
     name: str = "work"
 
     def scales(self, ctx: NormalizationContext) -> ComponentScales:

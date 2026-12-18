@@ -45,7 +45,7 @@ class SpectralConfig(CaseConfig):
     noverlap : int or None
         Welch segment overlap length. ``None`` uses nperseg // 2.
     spectrogram_nperseg : int or None
-        STFT segment length. ``None`` -> ``max(64, n_steps // 12)``.
+        STFT segment length. ``None`` -> ``max(64, n_steps // 2)``.
     do_spanwise_map, do_spanwise_amplitude_map, do_spanwise_phase_map : bool
         Frequency-vs-span heatmaps of log10(PSD), peak amplitude and phase.
     do_spectrogram : bool
@@ -70,7 +70,7 @@ class SpectralConfig(CaseConfig):
         blade geometry, ``blade_file``; skipped with a warning if missing).
     strouhal_range : (float, float)
         ``(St_low, St_high)`` used for the shedding estimate; the default
-        0.11-0.16 is that of Pellegrino & Meskell (2013, NREL S809, 2D).
+        0.11-0.13 is that of Pellegrino & Meskell (2013, NREL S809, 2D).
     lock_in_band : (float, float)
         Lock-in range as multiples of ``f_forcing`` (default 0.8-1.1).
     """

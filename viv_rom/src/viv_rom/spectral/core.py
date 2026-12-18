@@ -45,12 +45,11 @@ def compute_psd(signal: np.ndarray, dt: float, nperseg: int | None = None,
     nperseg : int, optional
         Welch segment length; default is the full record (a single windowed
         periodogram, no segment-averaging). This dataset is short relative to
-        the frequencies of interest (order 10-15 forcing periods per file),
+        the frequencies of interest (order 10-20 forcing periods per file),
         so splitting it into sub-segments destroys the frequency resolution
-        needed to distinguish nearby frequencies (e.g. a 0.45 Hz response
-        from the 0.624 Hz forcing). Pass an explicit ``nperseg`` to trade
-        resolution for variance reduction if the signal is noisy and long
-        enough to afford it.
+        needed to distinguish nearby frequencies). Pass an explicit
+        ``nperseg`` to trade resolution for variance reduction if the signal
+        is noisy and long enough to afford it.
     noverlap: int, optional
         Welch segment overlap length. ``None`` uses nperseg // 2.
 
@@ -246,7 +245,7 @@ def compute_spectrogram(t: np.ndarray, signal: np.ndarray,
         Time vector (uniform sampling).
     signal : ndarray, shape (n_steps,)
     nperseg : int, optional
-        Segment length; default ``max(64, n_steps // 12)``.
+        Segment length; default ``max(64, n_steps // 2)``.
 
     Returns
     -------
