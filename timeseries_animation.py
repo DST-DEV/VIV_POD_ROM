@@ -60,20 +60,41 @@ cmap_diverging = mpl.colors.LinearSegmentedColormap.from_list(
 # User config
 # =============================================================================
 # DATA_DIR = Path("./data/archive_1D")  # folder containing the *.1HY files
-DATA_DIR = Path("./data/p85i50_a1p00_usweep")  # folder containing the *.1HY files
-N_SKIP = 200
+# DATA_DIR = Path("./data/p85i50_a1p00_usweep")  # folder containing the *.1HY files
+# DATA_DIR = Path("./data/a0p50_u18p00")  # folder containing the *.1HY files
+DATA_DIR = Path("./data/a1p00_u18p00")  # folder containing the *.1HY files
+N_SKIP_CYCLES = 2
+CLIP_TO_WHOLE_CYCLES = True
 
 # Add one Case per line to be shown in each axis
 # F_FORCING = .624  # [Hz]
 F_FORCING = .67  # [Hz]
+# CASES = [
+#     Case(pitch=85, inclination=50, wind_speed=18, amplitude=.5,
+#          f_forcing=F_FORCING),
+# ]
+# CASES = [
+#     Case(pitch=85, inclination=50, wind_speed=8, amplitude=1,
+#          f_forcing=F_FORCING),
+#     Case(pitch=85, inclination=50, wind_speed=10, amplitude=1,
+#          f_forcing=F_FORCING),
+#     Case(pitch=85, inclination=50, wind_speed=14, amplitude=1,
+#          f_forcing=F_FORCING),
+#     Case(pitch=85, inclination=50, wind_speed=18, amplitude=1,
+#          f_forcing=F_FORCING),
+#     Case(pitch=85, inclination=50, wind_speed=22, amplitude=1,
+#          f_forcing=F_FORCING),
+# ]
 CASES = [
-    Case(pitch=85, inclination=50, wind_speed=8, amplitude=1,
+    Case(pitch=70, inclination=60, wind_speed=18, amplitude=1,
          f_forcing=F_FORCING),
-    Case(pitch=85, inclination=50, wind_speed=10, amplitude=1,
+    Case(pitch=80, inclination=60, wind_speed=18, amplitude=1,
          f_forcing=F_FORCING),
-    Case(pitch=85, inclination=50, wind_speed=18, amplitude=1,
+    Case(pitch=90, inclination=60, wind_speed=18, amplitude=1,
          f_forcing=F_FORCING),
-    Case(pitch=85, inclination=50, wind_speed=22, amplitude=1,
+    Case(pitch=100, inclination=60, wind_speed=18, amplitude=1,
+         f_forcing=F_FORCING),
+    Case(pitch=110, inclination=60, wind_speed=18, amplitude=1,
          f_forcing=F_FORCING),
 ]
 
@@ -99,7 +120,9 @@ def compute_case(reader, case):
                                        pitch=case.pitch,
                                        inclination=case.inclination,
                                        wind_speed=case.wind_speed,
-                                       n_skip=N_SKIP, n_last=None).data
+                                       n_skip_cycles=N_SKIP_CYCLES,
+                                       f_forcing=F_FORCING,
+                                       whole_cycles=CLIP_TO_WHOLE_CYCLES).data
 
     if PLOTMETRIC is PlotMetric.FORCE:
         if ALIGN_FRAME:

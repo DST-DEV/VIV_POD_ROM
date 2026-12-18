@@ -66,21 +66,25 @@ class TrendFit(Enum):
 # =============================================================================
 # User configuration
 # =============================================================================
-SWEEP = Sweep.WIND_SPEED
-SWEEP_MODE = SweepMode.ALL
+SWEEP = Sweep.PITCH
+SWEEP_MODE = SweepMode.VALUES
 
 # Values of the swept parameter
 SWEEP_VALUES: dict[Sweep, list[float]] = {
     Sweep.WIND_SPEED: list(range(8, 19)),
-    Sweep.PITCH: [70, 80, 90, 100, 110],
+    # Sweep.PITCH: [70, 80, 90, 100, 110],
+    Sweep.PITCH: [70.0, 75.0, 77.5, 80.0, 82.5, 85.0, 87.5,
+                  90.0,
+                  92.5, 95.0, 97.5, 100.0, 102.5, 105.0, 110.0],
     Sweep.INCLINATION: [10, 20, 30, 40, 50, 60, 80],
 }
 
 # Fixed parameters (the entry of the swept parameter is ignored)
 BASE_PARAMS: dict[str, float] = dict(
-    amplitude=1.0 if SWEEP is Sweep.WIND_SPEED else 0.5,
+    # amplitude=1.0 if SWEEP is Sweep.WIND_SPEED else 0.5,
+    amplitude=1.0,
     pitch=85,
-    inclination=50,
+    inclination=60,
     wind_speed=18,
 )
 
@@ -88,12 +92,13 @@ BASE_PARAMS: dict[str, float] = dict(
 DATA_DIR = Path().cwd() / "data"
 DATA_DIRS: dict[Sweep, Path] = {
     Sweep.WIND_SPEED: DATA_DIR / "p85i50_a1p00_usweep",
-    Sweep.PITCH: DATA_DIR / "a0p50_u18p00",
-    Sweep.INCLINATION: DATA_DIR / "a0p50_u18p00",
+    # Sweep.PITCH: DATA_DIR / "a0p50_u18p00_extended",
+    Sweep.PITCH: DATA_DIR / "a1p00_u18p00",
+    Sweep.INCLINATION: DATA_DIR / "a0p50_u18p00_extended",
 }
 
 R_ROOT = 2.8       # [m] Blade root radius
-N_SKIP_PERIODS = 4  # How many periods to skip at the beginning of each file
+N_SKIP_PERIODS = 2  # How many periods to skip at the beginning of each file
 F_FORCING = .67    # [Hz] Forcing frequency (= first edgewise natural freq.)
 
 DT = .006 if SWEEP is Sweep.WIND_SPEED else 1/F_FORCING/200  # [s] Time step
@@ -321,6 +326,7 @@ def main():
         out.mkdir(parents=True, exist_ok=True)
         for name, fig in figs.items():
             fig.savefig(out / f"{name}.png", dpi=200)
+            fig.savefig(out / f"{name}.svg")
         print(f"Figures saved to {out}")
     if SHOW_PLOTS:
         plt.show()
