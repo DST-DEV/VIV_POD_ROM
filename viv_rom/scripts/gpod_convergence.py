@@ -50,21 +50,25 @@ class SweepMode(Enum):
 # =============================================================================
 # User configuration
 # =============================================================================
-SWEEP = Sweep.WIND_SPEED
-SWEEP_MODE = SweepMode.ALL
+SWEEP = Sweep.PITCH
+SWEEP_MODE = SweepMode.VALUES
 
 # Values of the swept parameter
 SWEEP_VALUES: dict[Sweep, list[float]] = {
     Sweep.WIND_SPEED: list(range(8, 23)),
-    Sweep.PITCH: [70, 80, 90, 100, 110],
+    # Sweep.PITCH: [70, 80, 90, 100, 110],
+    Sweep.PITCH: [70.0, 75.0, 77.5, 80.0, 82.5, 85.0, 87.5,
+                  90.0,
+                  92.5, 95.0, 97.5, 100.0, 102.5, 105.0, 110.0],
     Sweep.INCLINATION: [10, 20, 30, 40, 50, 60, 80],
 }
 
 # Fixed parameters (the entry of the swept parameter is ignored)
 BASE_PARAMS: dict[str, float] = dict(
-    amplitude=1.0 if SWEEP is Sweep.WIND_SPEED else 0.5,
+    # amplitude=1.0 if SWEEP is Sweep.WIND_SPEED else 0.5,
+    amplitude=1.0,
     pitch=85,
-    inclination=50,
+    inclination=60,
     wind_speed=18,
 )
 
@@ -72,12 +76,15 @@ BASE_PARAMS: dict[str, float] = dict(
 DATA_DIR = Path(__file__).parent.parent.parent / "data"
 DATA_DIRS: dict[Sweep, Path] = {
     Sweep.WIND_SPEED: DATA_DIR / "p85i50_a1p00_usweep",
-    Sweep.PITCH: DATA_DIR / "a0p50_u18p00",
-    Sweep.INCLINATION: DATA_DIR / "a0p50_u18p00",
+    # Sweep.PITCH: DATA_DIR / "a0p50_u18p00_extended",
+    Sweep.PITCH: DATA_DIR / "a1p00_u18p00",
+    Sweep.INCLINATION: DATA_DIR / "a0p50_u18p00_extended",
 }
 
 POD_FIELD = "combined"
-NORMALIZER = ("dynamic_pressure",)
+# NORMALIZER = ("dynamic_pressure", "work")
+NORMALIZER = ("work",)
+# NORMALIZER = ()
 FRAME = "blade"
 
 R_ROOT = 2.8       # [m] Blade root radius
@@ -96,7 +103,7 @@ N_SKIP = int(np.floor(N_SKIP_PERIODS * PER_PERIOD))  # Time steps to skip
 # How the global basis is fitted (see GlobalPODConfig)
 CENTERING = "case"           # "case", "global" or "none"
 WEIGHTING = "time_average"   # "time_average", "snapshots" or "unit_energy"
-N_MODES_MAX = 100            # Modes of the basis that are analysed (None: all)
+N_MODES_MAX = 150            # Modes of the basis that are analysed (None: all)
 
 # Accepted reconstruction errors (0.01 = 99 %)
 FORCE_TOLERANCE = 0.03
@@ -106,13 +113,13 @@ ENERGY_METRICS = ("rms", "total")  # spanwise rms / span-integrated
 
 # First simulation of the basis: "middle", "first", "last", "most_demanding"
 # (needs the most modes on its own) or "value" (then set START_VALUE)
-START = "last"
+START = "middle"
 START_VALUE: int | None = None
 
 # Criterion that selects the next simulation, e.g. "force/normalized/rms",
 # "force/physical/energy" or "energy/total" (None: the first force criterion)
-# SELECTION_CRITERION: str | None = "energy/rms"
-SELECTION_CRITERION: str | None = "force/normalized/energy"
+# SELECTION_CRITERION: str | None = "force/normalized/energy"
+SELECTION_CRITERION: str | None = "force/normalized/energy" if NORMALIZER != () else "force/physical/energy"
 # Modes of the basis at which the pool is compared for the selection
 # (None: the modes the basis needs for the simulations it already contains)
 N_MODES_SELECT: int | None = None
@@ -192,7 +199,7 @@ def base_config(sweep: Sweep) -> PODConfig:
 def sweep_values(sweep: Sweep, base: PODConfig) -> list[int]:
     """The simulations of the pool."""
     if SWEEP_MODE is SweepMode.VALUES:
-        return [int(v) for v in SWEEP_VALUES[sweep]]
+        return [float(v) for v in SWEEP_VALUES[sweep]]
     values = discover_values(base, sweep.key)
     if not values:
         raise SystemExit(
@@ -225,7 +232,12 @@ def main() -> None:
 
     config = build_config()
     run(config, output_dir=output_root(SWEEP, config.pod.base)
-        / "gpod_convergence")
+        / "gpod_convergence"
+        / ("no_norm" if NORMALIZER == ()
+           else "norm_" + "_".join(NORMALIZER).replace(" ", "_"))
+        / f"frame_{FRAME}" / f"{START}_p{int(100*(1-FORCE_TOLERANCE))}"
+        # / "floor_p05"
+        )
 
 
 if __name__ == "__main__":

@@ -54,6 +54,11 @@ Output (folder ``.../gpod_error_curves`` of the sweep):
 
 * ``error_curves_<gpod|loo|local>_<metric>.png``   one figure per analysis
   and metric
+* ``error_curves_<gpod|loo|local>_summary.png``   (with
+  ``INJECTION_DIAGNOSTICS``) the alignment, the unresolved work weight
+  fraction, the relative in-phase residual and the relative error of the total
+  energy injection in one axis: per metric the median over the simulations
+  (line) and the min-max range (shaded), with the error thresholds
 * ``error_curves_modes_required.txt``        tables: modes needed per
   threshold (one row per threshold, one column per simulation, plus the
   minimum and maximum), also printed to the console
@@ -67,7 +72,8 @@ reconstructed with the modes of its own single-simulation POD (the best
 possible rank-r basis of that simulation, a lower bound for the other two).
 
 "Modes needed" follows the package convention (``modes_within_tolerance``):
-the smallest ``r`` with ``error(r) <= threshold``.
+the smallest ``r`` after which the error stays ``<= threshold`` for all
+larger ``r`` (not the first time it crosses it: some curves are not monotonic).
 
 Edit the user configuration below, then run ``python gpod_error_curves.py``.
 To recreate an earlier run from its saved settings::
@@ -98,7 +104,7 @@ from viv_rom.pod.config import PODConfig
 from viv_rom.gpod import GlobalPODConfig
 from viv_rom.parameters import sweep_parameter
 from viv_rom.gpod.analysis import (analyse_snapshots,
-                                    leave_one_out_snapshots)
+                                   leave_one_out_snapshots)
 from viv_rom.pod.core import modes_within_tolerance
 from viv_rom.pod.energy_injection import resolve_metrics, trapezoid_weights
 
@@ -151,21 +157,25 @@ class YAxisMode(Enum):
 # =============================================================================
 # User configuration
 # =============================================================================
-SWEEP = Sweep.WIND_SPEED
-SWEEP_MODE = SweepMode.ALL
+SWEEP = Sweep.PITCH
+SWEEP_MODE = SweepMode.VALUES
 
 # Values of the swept parameter
 SWEEP_VALUES: dict[Sweep, list[float]] = {
     Sweep.WIND_SPEED: list(range(8, 23)),
-    Sweep.PITCH: [70, 80, 90, 100, 110],
+    # Sweep.PITCH: [70, 80, 90, 100, 110],
+    Sweep.PITCH: [70.0, 75.0, 77.5, 80.0, 82.5, 85.0, 87.5,
+                  90.0,
+                  92.5, 95.0, 97.5, 100.0, 102.5, 105.0, 110.0],
     Sweep.INCLINATION: [10, 20, 30, 40, 50, 60, 80],
 }
 
 # Fixed parameters (the entry of the swept parameter is ignored)
 BASE_PARAMS: dict[str, float] = dict(
-    amplitude=1.0 if SWEEP is Sweep.WIND_SPEED else 0.5,
+    # amplitude=1.0 if SWEEP is Sweep.WIND_SPEED else 0.5,
+    amplitude=1.0,
     pitch=85,
-    inclination=50,
+    inclination=60,
     wind_speed=18,
 )
 
@@ -173,13 +183,17 @@ BASE_PARAMS: dict[str, float] = dict(
 DATA_DIR = Path(__file__).parent.parent.parent / "data"
 DATA_DIRS: dict[Sweep, Path] = {
     Sweep.WIND_SPEED: DATA_DIR / "p85i50_a1p00_usweep",
-    Sweep.PITCH: DATA_DIR / "a0p50_u18p00",
-    Sweep.INCLINATION: DATA_DIR / "a0p50_u18p00",
+    # Sweep.PITCH: DATA_DIR / "a0p50_u18p00_extended",
+    Sweep.PITCH: DATA_DIR / "a1p00_u18p00",
+    Sweep.INCLINATION: DATA_DIR / "a0p50_u18p00_extended",
 }
 
 POD_FIELD = "combined"
-NORMALIZER = ("dynamic_pressure",)
+# NORMALIZER = ()
+NORMALIZER = ("work",)
+# NORMALIZER = ("dynamic_pressure", "work")
 FRAME = "blade"
+# FRAME = "motion"
 
 R_ROOT = 2.8       # [m] Blade root radius
 F_FORCING = .67    # [Hz] Forcing frequency (= first edgewise natural freq.)
@@ -244,9 +258,10 @@ Y_MIN_DICT = {"force_normalized": {"local": None, "gpod": None, "loo": None},
                                       "loo": 1e-4},
               "energy_offphase_total": {"local": None, "gpod": None,
                                         "loo": None},
-              "phi_perp": {"local": 2e1, "gpod": 2e1, "loo": 2e1},
+              "phi_perp": {"local": 1e0, "gpod": 1e0, "loo": 1e0},
               "inphase_residual": {"local": None, "gpod": None, "loo": None},
-              "alignment": {"local": None, "gpod": None, "loo": None}}
+              "alignment": {"local": None, "gpod": None, "loo": None},
+              "summary": {"local": None, "gpod": None, "loo": None}}
 Y_MAX_DICT = {"force_normalized": {"local": None, "gpod": None, "loo": None},
               "force_physical": {"local": None, "gpod": None, "loo": None},
               "energy_rms": {"local": None, "gpod": None, "loo": None},
@@ -257,7 +272,20 @@ Y_MAX_DICT = {"force_normalized": {"local": None, "gpod": None, "loo": None},
                                         "loo": None},
               "phi_perp": {"local": None, "gpod": None, "loo": None},
               "inphase_residual": {"local": None, "gpod": None, "loo": None},
-              "alignment": {"local": 100, "gpod": 100, "loo": 100}}
+              "alignment": {"local": 100, "gpod": 100, "loo": 100},
+              "summary": {"local": None, "gpod": None, "loo": None}}
+
+# Metrics of the summary figure (all in one axis): (metric key, legend label,
+# colour). Metrics that were not computed are left out.
+SUMMARY_METRICS = (
+    ("alignment", r"Alignment $|\cos\,\theta_r|$", "#0072B2"),
+    ("phi_perp", r"Unresolved work weight $\|\varphi_\perp\|/\|\varphi\|$",
+     "#E69F00"),
+    ("inphase_residual",
+     r"Relative in-phase residual $\|G_{>r}\|/\|G_{>0}\|$", "#009E73"),
+    ("energy_total", "Relative error of the total energy injection",
+     "#CC79A7"),
+)
 
 
 # =============================================================================
@@ -298,7 +326,7 @@ def base_config(sweep: Sweep) -> PODConfig:
 def sweep_values(sweep: Sweep, base: PODConfig) -> list[int]:
     """The simulations of the pool."""
     if SWEEP_MODE is SweepMode.VALUES:
-        return [int(v) for v in SWEEP_VALUES[sweep]]
+        return [float(v) for v in SWEEP_VALUES[sweep]]
     values = discover_values(base, sweep.key)
     if not values:
         fixed = {k: v for k, v in BASE_PARAMS.items() if k != sweep.key}
@@ -995,8 +1023,8 @@ def injection_curves(cases, analyses) -> dict[str, dict[str, np.ndarray]]:
 # Modes needed per threshold
 # =============================================================================
 def modes_needed(curves: np.ndarray, threshold: float) -> np.ndarray:
-    """Per simulation: smallest ``r`` with ``error <= threshold`` (-1: never
-    reached with the modes analysed)."""
+    """Per simulation: smallest ``r`` after which ``error <= threshold`` for
+    all larger ``r`` (-1: still above it at the last mode analysed)."""
     out = []
     for curve in curves:
         n = modes_within_tolerance(np.nan_to_num(curve, nan=np.inf),
@@ -1177,6 +1205,112 @@ def plot_error_curves(curves: np.ndarray, values, thresholds,
     return fig
 
 
+def plot_metric_summary(curves_by_key: dict[str, np.ndarray], thresholds,
+                        analysis_key: str, analysis_title: str,
+                        x_max: int):
+    """Several metrics in one axis: median over the simulations and min-max
+    range of each, plus the error thresholds.
+
+    Parameters
+    ----------
+    curves_by_key : dict of {str: ndarray, shape (n_cases, n_modes + 1)}
+        ``{metric key: curves (fractions, not %)}`` of the metrics of
+        ``SUMMARY_METRICS`` to plot (others in the dict are ignored).
+    thresholds : sequence of float
+        Error thresholds (fractions) of the error of the total energy
+        injection, drawn as dashed lines if they lie within the axis.
+    analysis_key, analysis_title : str
+        Key of the analysis (``Y_MIN_DICT`` / ``Y_MAX_DICT``) and the second
+        line of the figure title.
+    x_max : int
+        Upper limit of the x-axis (curves with fewer modes end earlier).
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+    """
+    from matplotlib.legend_handler import HandlerTuple
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import Patch
+    from matplotlib.ticker import MaxNLocator
+
+    entries = [(key, label, color) for key, label, color in SUMMARY_METRICS
+               if key in curves_by_key]
+    if not entries:
+        raise ValueError("None of the summary metrics is available.")
+    thresholds = sorted(thresholds)
+    n_avail = min(curves_by_key[key].shape[1] for key, _, _ in entries) - 1
+    n_show = min(x_max, n_avail)
+    r = np.arange(n_show + 1)
+    floor = 1e-9
+
+    fig, ax = plt.subplots(figsize=FIG_SIZE, constrained_layout=True)
+    handles, labels = [], []
+    positive, tops = [], []
+    for key, label, color in entries:
+        curves = curves_by_key[key]
+        pct = 100.0 * np.where(np.isfinite(curves), curves,
+                               np.nan)[:, :n_show + 1]
+        pct = np.where(pct > 0, pct, np.where(np.isnan(pct), np.nan, floor))
+        # Columns without any value give NaN without a warning
+        with np.errstate(all="ignore"), warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            lo, hi = np.nanmin(pct, axis=0), np.nanmax(pct, axis=0)
+            median = np.nanmedian(pct, axis=0)
+        ax.fill_between(r, lo, hi, color=color, alpha=0.2, lw=0, zorder=1)
+        ax.plot(r, median, color=color, lw=1.6, zorder=2)
+        handles.append((Patch(color=color, alpha=0.2),
+                        Line2D([], [], color=color, lw=1.6)))
+        labels.append(label)
+        for arr in (lo, median):
+            positive.append(arr[np.isfinite(arr) & (arr > 10 * floor)])
+        if np.isfinite(hi).any():
+            tops.append(np.nanmax(hi))
+
+    # Limits of the axis [%]: from the data (as ``YAxisMode.DATA``)
+    top_thr = 100 * thresholds[-1]
+    top = float(min(1.5 * max(tops, default=top_thr), Y_TOP_MAX_PERCENT))
+    positive = np.concatenate(positive)
+    bottom = top * 1e-7
+    if positive.size:
+        bottom = max(10 ** np.floor(np.log10(positive.min())), bottom)
+    top = max(top, bottom * 10)
+
+    # Error thresholds (of the total energy injection) within the axis
+    drawn = [thr for thr in thresholds
+             if any(key == "energy_total" for key, _, _ in entries)
+             and bottom < 100 * thr < top]
+    for thr in drawn:
+        ax.axhline(100 * thr, color="0.2", ls="--", lw=0.9, zorder=3)
+        ax.text(0.99, 100 * thr, f"{100 * thr:g} %", ha="right", va="bottom",
+                fontsize=8, color="0.2", zorder=3,
+                transform=ax.get_yaxis_transform())
+    if drawn:
+        handles.append(Line2D([], [], color="0.2", ls="--", lw=0.9))
+        labels.append("error thresholds")
+
+    y_min = Y_MIN_DICT.get("summary", {}).get(analysis_key)
+    y_max = Y_MAX_DICT.get("summary", {}).get(analysis_key)
+    if LOG_Y:
+        ax.set_yscale("log")
+        ax.set_ylim(y_min or bottom, y_max or top)
+    else:
+        ax.set_ylim(y_min or 0, y_max or top)
+    ax.set_xlim(0, x_max)
+    ax.xaxis.set_major_locator(MaxNLocator(integer=True))
+    ax.grid(alpha=0.5, zorder=0, which="both" if LOG_Y else "major")
+    ax.set_xlabel("Number of global modes r")
+    ax.set_ylabel("[%]")
+    ax.set_title(f"Factors of the integrated energy-injection error\n"
+                 f"{analysis_title}", fontsize=10)
+    # Below the axis, so it covers neither the curves nor the thresholds
+    fig.legend(handles, labels, loc="outside lower center", ncol=2,
+               fontsize=8, title="line: median, band: min-max over the "
+               "simulations", title_fontsize=7,
+               handler_map={tuple: HandlerTuple(ndivide=1)})
+    return fig
+
+
 # =============================================================================
 # Saving and reloading the settings
 # =============================================================================
@@ -1354,10 +1488,12 @@ def run(config: GlobalPODConfig, output_dir: Path, *,
     # axes of the others
     follow = max((x for _, _, ls in computed if ls for x in ls), default=None)
     # Second pass: figures and tables
+    resolved = {}      # {metric key: (curves per analysis, x limits)}
     for metric, all_curves, limits in computed:
         if limits is None:
             limits = [follow if follow is not None else c.shape[1] - 1
                       for c in all_curves]
+        resolved[metric.key] = (all_curves, limits)
         for (key, title, res), curves, x_max in zip(analyses, all_curves,
                                                     limits):
             x_max = curves[0].shape[1] - 1 if X_AXIS is XAxisMode.FULL else x_max
@@ -1372,6 +1508,27 @@ def run(config: GlobalPODConfig, output_dir: Path, *,
             if metric.table:
                 text += modes_table(f"{title}: {metric.heading}", res.values,
                                     curves, thresholds, label) + ["", ""]
+
+    # Summary figure: the factors of the total energy error in one axis, on
+    # the x-axis of the total energy error (the metric with thresholds)
+    summary_keys = [key for key, _, _ in SUMMARY_METRICS if key in resolved]
+    if summary_keys:
+        for index, (key, title, res) in enumerate(analyses):
+            curves_by_key = {k: resolved[k][0][index] for k in summary_keys}
+            if X_AXIS is XAxisMode.FULL:
+                x_max = min(c.shape[1] for c in curves_by_key.values()) - 1
+            else:
+                x_max = (resolved["energy_total"][1][index]
+                         if "energy_total" in resolved
+                         else max(resolved[k][1][index]
+                                  for k in summary_keys))
+            fig = plot_metric_summary(curves_by_key, thresholds, key, title,
+                                      x_max=x_max)
+            fig_name = f"error_curves_{key}_summary"
+            fig.savefig(output_dir / (fig_name + ".png"), dpi=DPI)
+            fig.savefig(output_dir / (fig_name + ".svg"))
+            plt.close(fig)
+            logging.info("Saved %s", output_dir / fig_name)
 
     summary = "\n".join(text).rstrip() + "\n"
     print("\n" + summary)
